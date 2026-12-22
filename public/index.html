@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Comeback Planner</title>
+<meta name="claude:search" content="A gym comeback planner for people returning after a break. It shows a training timeline with past breaks, how quickly lifts came back before, and a week-by-week return plan with a loaded barbell picture. You set the reason, dates and how each week felt. Blue first screen, competition plate colours.">
+<meta name="description" content="Been away from the gym? Get a way back based on how you came back last time.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="hero">
+  <nav><strong>Comeback Planner</strong><span id="account"></span></nav>
+  <p id="notice" role="status" hidden></p>
+  <div class="lead">
+    <div><h1 id="headline">Loading your training</h1><p id="summary"></p></div>
+    <form id="setup" aria-label="Your break">
+      <label>Plan for<select id="scenario"></select></label>
+      <label id="awayBox" hidden>Days I'll be away<input id="away" type="number" inputmode="numeric" min="7" max="365" value="14"></label>
+      <label id="returnBox">First day back<input id="returnDate" type="date"></label>
+      <label>Reason<select id="reason"><option value="life">Life got busy</option><option value="holiday">Holiday</option><option value="illness">Illness</option><option value="injury">Injury</option></select></label>
+      <label>Units<select id="unit"><option>kg</option><option>lb</option></select></label>
+    </form>
+  </div>
+  <figure id="barFigure"><div id="bar"></div><figcaption id="barCaption"></figcaption></figure>
+</header>
+<main id="content">
+  <section>
+    <h2 id="planTitle">Your way back</h2>
+    <p id="planWhy"></p>
+    <p id="caution" class="caution" hidden></p>
+    <div id="weeks" class="weeks" role="group" aria-label="Week"></div>
+    <div class="weekhead"><p id="weekText"></p>
+      <fieldset id="feel"><legend>How did this week feel?</legend></fieldset></div>
+    <div id="sessions"></div>
+    <div class="actions"><button id="send" class="primary">Send this week to Hevy</button><button id="share">Make a share card</button></div>
+    <p id="sendNote" class="small"></p>
+  </section>
+  <section id="historySection">
+    <h2 id="historyTitle"></h2><p id="historyText"></p>
+    <div class="charts">
+      <figure><figcaption>Workouts per week</figcaption><svg id="timeline" role="img"></svg></figure>
+      <figure><figcaption>Strength after each past break, compared with before it</figcaption><svg id="curves" role="img"></svg></figure>
+    </div>
+    <div class="scroll"><table id="breaks"></table></div>
+  </section>
+  <section class="limits">
+    <h2>What this can't tell you</h2>
+    <ul>
+      <li>It sees what you lifted, not what you could have lifted. A light first session may have been a choice.</li>
+      <li>Strength is estimated from weight and reps in sets of 12 or fewer. Bodyweight, assisted and timed exercises are planned but not used to judge recovery.</li>
+      <li>If you have few past breaks, the plan leans on a cautious rule of thumb. That rule is our judgement, not a study result.</li>
+      <li>It is not medical advice. After an injury or serious illness, get clearance from a professional first, and stop if something hurts.</li>
+    </ul>
+    <p class="small">Your workouts are read when you open the page and are not stored on a server. Not made by or affiliated with Hevy.</p>
+  </section>
+</main>
+<dialog id="dialog"><div id="dialogBody"></div></dialog>
+<div id="tip" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

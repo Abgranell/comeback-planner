@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalise, findBreaks, status, buildPlan, replay, toRoutine, roundLoad, addDays } from '../public/engine.js';
+import { sampleWorkouts } from '../public/sample.js';
+const now = new Date(2026, 11, 22, 12);
+const ws = normalise(sampleWorkouts(now));
+const w = (ago, kg, reps = 5, title = 'Bench Press (Barbell)') => ({ id: `${ago}`, title: 'A', start_time: addDays(now, -ago).toISOString(),
+  exercises: ['a', 'b'].map((id) => ({ title, exercise_template_id: id, sets: [{ type: 'warmup', weight_kg: 300, reps: 5 }, { type: 'normal', weight_kg: kg, reps }] })) });
+const block = (from, to, kg) => { const o = []; for (let a = from; a >= to; a -= 3) o.push(w(a, kg)); return o; };
+
+test('sample: finds both breaks and the current one', () => {
+  const s = status(ws, now);
+  assert.equal(s.mode, 'away'); assert.equal(s.since, 47);
+  assert.deepEqual(s.breaks.map((b) => b.days), [23, 56]);
+  for (const b of s.breaks) { assert.ok(b.retained > 0.7 && b.retained < 1); assert.ok(b.backDays > 0); }
+});
+test('warm-ups are ignored and recovery is timed from the first day back', () => {
+  const b = findBreaks(normalise([...block(130, 100, 100), w(70, 80), w(67, 90), w(60, 100)]), now)[0];
+  assert.equal(b.days, 30); assert.ok(Math.abs(b.retained - 0.8) < 1e-9); assert.equal(b.backDays, 10);
+});
+test('a lift that never came back is reported as not back', () => {
+  const b = findBreaks(normalise([...block(130, 100, 100), w(70, 60), w(60, 70)]), now)[0];
+  assert.equal(b.backDays, null); assert.equal(b.followed, 70);
+});
+test('plan climbs to exactly normal and never above it', () => {
+  for (const unit of ['kg', 'lb']) for (const reason of ['life', 'illness', 'injury']) {
+    const p = buildPlan(ws, { breakStart: ws.at(-1).date, returnDate: now, reason, unit, past: findBreaks(ws, now) });
+    p.weeks.slice(1).forEach((x, i) => assert.ok(x.share > p.weeks[i].share));
+    assert.equal(p.weeks.at(-1).share, 1);
+    for (const wk of p.weeks) for (const s of wk.sessions) for (const e of s.exercises) { if (e.kg) assert.ok(e.kg <= e.normal.kg); assert.ok(e.sets <= e.normal.sets); }
+    for (const e of p.weeks.at(-1).sessions.flatMap((s) => s.exercises)) assert.equal(e.kg, e.normal.kg);
+  }
+});
+test('longer breaks and injuries start lighter', () => {
+  const go = (d, reason) => buildPlan(ws, { breakStart: ws.at(-1).date, returnDate: addDays(ws.at(-1).date, d), reason }).pace.start;
+  assert.ok(go(14, 'life') > go(60, 'life')); assert.ok(go(60, 'life') > go(60, 'injury'));
+});
+test('feedback changes the following weeks', () => {
+  const go = (feel) => buildPlan(ws, { breakStart: ws.at(-1).date, returnDate: now, feel }).weeks;
+  assert.equal(go(['hard'])[1].share, go(['hard'])[0].share);
+  assert.ok(go(['easy'])[1].share > go([])[1].share);
+  assert.ok(go(['pain'])[1].share < go(['pain'])[0].share);
+  assert.ok(go(['right', 'hard', 'pain']).length <= 26);
+});
+test('replay does not see the future', () => {
+  const b = findBreaks(ws, now)[1], a = replay(ws, b, { unit: 'kg' }).plan;
+  const c = replay(ws.filter((x) => x.date <= b.start), b, { unit: 'kg' }).plan;
+  assert.deepEqual(a.weeks, c.weeks); assert.deepEqual(a.pace.like.map((x) => x.days), []);
+});
+test('just back: recognised, and continues from the level reached', () => {
+  const xs = normalise([...block(130, 50, 100), w(10, 80), w(7, 82), w(3, 85)]), s = status(xs, now);
+  assert.equal(s.mode, 'returning');
+  const p = buildPlan(xs, { breakStart: s.current.start, returnDate: s.current.end, already: { weeks: 1, share: 0.85, from: now } });
+  assert.equal(+p.weeks[0].date, +addDays(now, 0)); assert.ok(p.pace.start >= 0.8);
+});
+test('odd data does not crash', () => {
+  assert.equal(status([], now).mode, 'empty');
+  const one = normalise([w(20, null, null, 'Assisted Pull Up'), { start_time: 'nope' }, { start_time: now.toISOString(), exercises: [] }]);
+  assert.equal(one.length, 1);
+  const p = buildPlan(one, { breakStart: one[0].date, returnDate: now });
+  assert.ok(p.weeks.length >= 2); assert.ok(toRoutine(p.weeks[0].sessions[0], p.weeks[0]).exercises[0].sets.length);
+});
+test('loads round down to real plates', () => {
+  assert.equal(roundLoad(63.9, 80, 'Bench Press (Barbell)', 'kg'), 62.5);
+  assert.equal(roundLoad(15, 80, 'Bench Press (Barbell)', 'kg'), 20);
+  assert.equal(roundLoad(13, 16, 'Curl (Dumbbell)', 'kg'), 12);
+});
