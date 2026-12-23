@@ -6,6 +6,10 @@ Been away from the gym? Comeback Planner reads your Hevy history, measures how y
 
 Built for [Hevy Labs](https://www.hevyapp.com/labs/), Insight category.
 
+**Watch the demo (1:20, made-up training data):**
+
+[![Watch the Comeback Planner demo on YouTube](screenshots/video.jpg)](https://youtu.be/5rQb72jFko4)
+
 ![Five weeks back after 47 days away, with a barbell loaded for week 1](screenshots/1-plan.png)
 
 ## Try it in a minute
