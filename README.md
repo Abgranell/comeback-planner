@@ -48,6 +48,6 @@ To connect real accounts:
 1. Create an app at https://developers.hevy.com/apps with the scopes `read-workout` and `modify-routine`, and the redirect URL `http://localhost:8788/auth/callback`.
 2. Copy `.dev.vars.example` to `.dev.vars` and fill it in. Never commit that file.
 
-To deploy on Cloudflare Workers, run `npx wrangler deploy`, then `npx wrangler secret put` for `HEVY_CLIENT_ID`, `HEVY_CLIENT_SECRET` and `SESSION_SECRET`. Set the app's redirect URL to `https://<your address>/auth/callback`.
+To deploy on Cloudflare Workers, run `npx wrangler deploy`, then `npx wrangler secret put` for `HEVY_CLIENT_ID` and `HEVY_CLIENT_SECRET`. `SESSION_SECRET` is optional; without it, the cookie key is derived from the client secret. Set the app's redirect URL to `https://<your address>/auth/callback`.
 
 Not made by or affiliated with Hevy.

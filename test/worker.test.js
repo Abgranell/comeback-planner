@@ -46,3 +46,9 @@ test('bad routines are refused', () => {
   assert.equal(cleanRoutine({ title: 'x', exercises: [{ exercise_template_id: 'a', sets: [{ weight_kg: -5 }] }] }), null);
   assert.equal(slim({}).exercises.length, 0);
 });
+test('works without a separate session secret', async () => {
+  const e = { HEVY_CLIENT_ID: 'id', HEVY_CLIENT_SECRET: 'a' }, v = await seal(e, { a: 1 });
+  assert.deepEqual(await unseal(e, v), { a: 1 }); assert.equal(await unseal({ ...e, HEVY_CLIENT_SECRET: 'b' }, v), null);
+  const r = await worker.fetch(new Request(O + '/api/session', { headers: { Cookie: `session=${v}` } }), e);
+  assert.deepEqual(await r.json(), { ready: true, connected: true });
+});

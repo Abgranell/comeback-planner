@@ -13,7 +13,7 @@ const json = (body, status = 200, headers = {}) =>
 const fail = (status, error) => json({ error }, status);
 
 async function key(env) {
-  return crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', enc.encode(env.SESSION_SECRET)), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  return crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', enc.encode(env.SESSION_SECRET || `session:${env.HEVY_CLIENT_SECRET}`)), 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
 export async function seal(env, data) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -79,7 +79,7 @@ const MESSAGES = {
 };
 
 async function handle(req, env) {
-  const url = new URL(req.url), { pathname } = url, ready = !!(env.HEVY_CLIENT_ID && env.HEVY_CLIENT_SECRET && env.SESSION_SECRET);
+  const url = new URL(req.url), { pathname } = url, ready = !!(env.HEVY_CLIENT_ID && env.HEVY_CLIENT_SECRET);
   const redirect_uri = `${url.origin}/auth/callback`;
 
   if (pathname === '/auth/login') {
