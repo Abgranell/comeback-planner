@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalise, findBreaks, status, buildPlan, replay, toRoutine, roundLoad, addDays, normaliseRoutines } from '../public/engine.js';
+import { normalise, findBreaks, status, buildPlan, replay, toRoutine, roundLoad, addDays, normaliseRoutines, liftedByWeek } from '../public/engine.js';
 import { sampleWorkouts } from '../public/sample.js';
 const now = new Date(2026, 11, 22, 12);
 const ws = normalise(sampleWorkouts(now));
@@ -47,11 +47,40 @@ test('replay does not see the future', () => {
   const c = replay(ws.filter((x) => x.date <= b.start), b, { unit: 'kg' }).plan;
   assert.deepEqual(a.weeks, c.weeks); assert.deepEqual(a.pace.like.map((x) => x.days), []);
 });
-test('just back: recognised, and continues from the level reached', () => {
+test('just back: the original plan is filled in from logged workouts', () => {
   const xs = normalise([...block(130, 50, 100), w(10, 80), w(7, 82), w(3, 85)]), s = status(xs, now);
   assert.equal(s.mode, 'returning');
-  const p = buildPlan(xs, { breakStart: s.current.start, returnDate: s.current.end, already: { weeks: 1, share: 0.85, from: now } });
-  assert.equal(+p.weeks[0].date, +addDays(now, 0)); assert.ok(p.pace.start >= 0.8);
+  const done = liftedByWeek(xs, s.current.end, now);
+  assert.equal(done.length, 2); assert.equal(done[0].a.kg, 82); assert.equal(done[1].a.kg, 85);
+  const p = buildPlan(xs, { breakStart: s.current.start, returnDate: s.current.end, done });
+  assert.ok(Math.abs(p.weeks[1].did - 0.85) < 1e-9); assert.ok(p.weeks[2].share > 0.85);
+});
+const plan = (o) => buildPlan(ws, { breakStart: ws.at(-1).date, returnDate: now, ...o });
+const lift = (f) => Object.fromEntries(plan({}).weeks[0].sessions.flatMap((s) => s.exercises).map((e) => [e.id, f(e)]));
+test('doing more than asked moves the plan up and shortens it; doing less does the opposite', () => {
+  const base = plan({}), step = base.weeks[1].share - base.weeks[0].share;
+  const at = (x) => lift((e) => ({ kg: e.normal.kg && e.normal.kg * x, reps: e.normal.kg ? e.normal.reps : e.normal.reps && Math.round(e.normal.reps * x), seconds: e.normal.seconds * x }));
+  const up = plan({ done: [at(0.92)] }), down = plan({ done: [at(0.6)] });
+  assert.ok(Math.abs(up.weeks[0].did - 0.92) < 0.01); assert.ok(Math.abs(up.weeks[1].share - Math.min(1, 0.92 + step)) < 0.01);
+  assert.ok(up.weeks.length < base.weeks.length); assert.ok(down.weeks.length > base.weeks.length); assert.ok(down.weeks[1].share < base.weeks[1].share);
+  assert.equal(up.weeks.at(-1).share, 1);
+});
+test('doing exactly what was asked changes nothing, despite plate rounding', () => {
+  const asked = lift((e) => ({ kg: e.kg, reps: e.reps, seconds: e.seconds })), a = plan({ done: [asked] }), b = plan({});
+  assert.deepEqual(a.weeks.map((x) => x.share.toFixed(6)), b.weeks.map((x) => x.share.toFixed(6)));
+  assert.deepEqual(a.weeks[1].sessions[0].exercises.map((e) => e.kg), b.weeks[1].sessions[0].exercises.map((e) => e.kg));
+});
+test('each lift is replanned on its own', () => {
+  const asked = lift((e) => ({ kg: e.kg, reps: e.reps, seconds: e.seconds })), id = 'Bench Press (Barbell)', find = (p, i) => p.weeks[i].sessions.flatMap((s) => s.exercises).find((e) => e.id === id);
+  const p = plan({ done: [{ ...asked, [id]: { kg: 50, reps: 6 } }] }), b = plan({});
+  assert.ok(find(p, 1).kg < find(b, 1).kg); assert.equal(p.weeks[1].share.toFixed(6), b.weeks[1].share.toFixed(6));
+  assert.ok(p.weeks.length > b.weeks.length); assert.equal(find(p, p.weeks.length - 1).kg, find(p, 0).normal.kg);
+});
+test('a missed week holds the plan', () => {
+  const p = plan({ done: [null] }); assert.equal(p.weeks[1].share, p.weeks[0].share); assert.equal(p.weeks.length, plan({}).weeks.length + 1);
+});
+test('reaching normal in week 1 still asks for one confirming week', () => {
+  const p = plan({ done: [lift((e) => e.normal)] }); assert.equal(p.weeks.length, 2); assert.equal(p.weeks[1].share, 1);
 });
 test('odd data does not crash', () => {
   assert.equal(status([], now).mode, 'empty');

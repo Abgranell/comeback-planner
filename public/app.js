@@ -1,4 +1,4 @@
-import { normalise, status, findBreaks, buildPlan, replay, toRoutine, daysBetween, addDays, BARBELL, groupSessions, sameSession, normaliseRoutines } from './engine.js';
+import { normalise, status, findBreaks, buildPlan, replay, toRoutine, daysBetween, addDays, BARBELL, groupSessions, sameSession, normaliseRoutines, liftedByWeek, topSet } from './engine.js';
 import { sampleWorkouts } from './sample.js';
 import { workoutsFromCsv } from './csv.js';
 
@@ -10,7 +10,7 @@ const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(`comeback:${k}`)); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(`comeback:${k}`, JSON.stringify(v)); } catch {} },
 };
-const S = { ws: [], sample: true, week: 0, feel: [], out: new Set(), view: null, ready: false, capped: false, routines: [], routineError: '', picks: null };
+const S = { ws: [], sample: true, week: 0, feel: [], out: new Set(), view: null, ready: false, capped: false, routines: [], routineError: '', picks: null, edits: [], auto: [], raw: [] };
 
 const fmtDate = (d, year) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(year && { year: 'numeric' }) });
 const isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -102,12 +102,12 @@ async function loadFile(file) {
 }
 
 function useWorkouts(raw, source) {
-  S.ws = normalise(raw); S.source = source; S.sample = source === 'sample'; S.picks = store.get(`picks:${source}`); S.now = new Date(); S.status = status(S.ws, S.now);
+  S.raw = raw; S.ws = normalise(raw); S.source = source; S.sample = source === 'sample'; S.picks = store.get(`picks:${source}`); S.now = new Date(); S.status = status(S.ws, S.now);
   const { mode, breaks = [], since } = S.status;
   if (mode === 'empty') return;
   $('scenario').innerHTML = [
     mode === 'away' && `<option value="now">The break I'm on now (${many(since, 'day')})</option>`,
-    mode === 'returning' && `<option value="returning">The return I've already started</option>`,
+    mode === 'returning' && `<option value="returning">My comeback since ${fmtDate(S.status.current.end)}</option>`,
     `<option value="future">A break I'm about to take</option>`,
     ...breaks.map((b, i) => ({ b, i })).reverse().map(({ b, i }) => `<option value="r${i}">Replay: ${b.days} days off, ${fmtDate(b.start, 1)}</option>`),
   ].filter(Boolean).join('');
@@ -115,29 +115,34 @@ function useWorkouts(raw, source) {
   restore();
 }
 
-const saveKey = () => `plan:${S.sample ? 'sample' : S.ws[S.ws.length - 1].id}:${$('scenario').value}`;
-function restore() { const v = store.get(saveKey()) || {}; S.feel = v.feel || []; S.out = new Set(v.out || []); S.week = 0; compute(); }
-const save = () => store.set(saveKey(), { feel: S.feel, out: [...S.out] });
+// Keyed by when the break began, so a plan carries on once the first workout back is logged.
+const saveKey = () => { const sc = $('scenario').value, from = sc === 'now' ? S.ws[S.ws.length - 1].date : sc === 'returning' ? S.status.current.start : null; return `plan:${S.source}:${from ? isoLocal(from) : sc}`; };
+function restore() { const v = store.get(saveKey()) || {}; S.feel = v.feel || []; S.out = new Set(v.out || []); S.edits = v.edits || []; if (v.reason) $('reason').value = v.reason;
+  S.week = $('scenario').value === 'returning' ? Math.floor(daysBetween(S.status.current.end, S.now) / 7) : 0; compute(); }
+const save = () => store.set(saveKey(), { feel: S.feel, out: [...S.out], edits: S.edits, reason: $('reason').value });
 
 function compute() {
   const sc = $('scenario').value, { ws, now } = S, breaks = S.status.breaks || [], last = ws[ws.length - 1].date;
   const opts = { reason: $('reason').value, unit: $('unit').value, feel: S.feel };
   const began = sc === 'returning' ? S.status.current.start : last;
   opts.chosen = chosenSessions(began);
+  S.auto = sc === 'returning' ? liftedByWeek(ws, S.status.current.end, now) : [];
+  opts.done = results();
   $('awayBox').hidden = sc !== 'future'; $('returnBox').hidden = sc !== 'now';
   const v = { kind: sc[0] === 'r' && sc !== 'returning' ? 'replay' : sc, past: breaks, start: began };
   if (v.kind === 'replay') {
     v.brk = breaks[+sc.slice(1)]; Object.assign(v, replay(ws, v.brk, opts)); v.past = findBreaks(ws.filter((w) => w.date <= v.brk.start), v.brk.start);
   } else if (sc === 'returning') {
-    const b = S.status.current, weeks = Math.max(1, Math.floor(daysBetween(b.end, now) / 7));
-    v.brk = b; v.past = breaks.slice(0, -1);
-    v.plan = buildPlan(ws, { ...opts, breakStart: b.start, returnDate: b.end, past: v.past, already: { weeks, share: b.curve[b.curve.length - 1].share, from: now } });
+    const b = S.status.current; v.brk = b; v.past = breaks.slice(0, -1);
+    v.plan = buildPlan(ws, { ...opts, breakStart: b.start, returnDate: b.end, past: v.past });
   } else {
     let start = last, back = now;
     if (sc === 'future') { start = last; back = addDays(last, Math.min(365, Math.max(7, +$('away').value || 14))); }
     else { const [y, m, d] = ($('returnDate').value || isoLocal(now)).split('-').map(Number); back = new Date(y, m - 1, d); if (back < addDays(now, 0)) back = addDays(now, 0); }
     v.plan = buildPlan(ws, { ...opts, breakStart: start, returnDate: back, past: breaks });
   }
+  v.base = v.plan;
+  if (v.kind !== 'replay') v.base = buildPlan(ws, { ...opts, feel: [], done: [], breakStart: began, returnDate: v.plan.returnDate, past: v.past });
   S.view = v; S.week = Math.min(S.week, v.plan.weeks.length - 1); render();
 }
 
@@ -150,12 +155,12 @@ function render() {
       : 'You have no similar past break to learn from, so this plan starts from a cautious rule of thumb.';
   $('planTitle').textContent = kind === 'replay' ? 'What the plan would have said' : `Week 1 starts at ${pct(plan.weeks[0].share)} of your normal`;
   const own = p.kept != null ? ` After ${many(p.like.length, 'similar break')}, your first sessions back were at ${pct(p.kept)} of your old strength. The plan blends that with the usual starting point and stays a little under it.` : ' None of your past breaks is similar enough to adjust it.';
-  $('planWhy').textContent = `For ${plan.days} days off, our cautious starting point is ${pct(p.base)}.${own}${kind === 'returning' ? ' It also counts what you have lifted since coming back.' : ''}`;
+  $('planWhy').textContent = `For ${plan.days} days off, our cautious starting point is ${pct(p.base)}.${own}`;
   const pain = S.feel.slice(0, n).includes('pain');
   $('caution').hidden = !($('reason').value === 'injury' || pain);
   $('caution').textContent = pain ? 'You said something hurt. The next week is lighter, but a lighter plan is not a fix. Leave out the exercise that hurt and have it checked before loading it again.'
     : 'Only start this once a professional has cleared you to train. Leave out any exercise that loads the injured area.';
-  $('weeks').innerHTML = plan.weeks.map((w, i) => `<button aria-pressed="${i === S.week}" data-w="${i}" aria-label="Week ${i + 1}, ${pct(w.share)} of normal"><i style="height:${w.share * 100}%">${pct(w.share)}</i><span>Week ${i + 1}</span></button>`).join('');
+  $('weeks').innerHTML = plan.weeks.map((w, i) => `<button aria-pressed="${i === S.week}" data-w="${i}" aria-label="Week ${i + 1}, ${w.did != null ? `did ${pct(w.did)}` : pct(w.share)} of normal"><i class="${w.did != null ? 'did' : ''}" style="height:${(w.did ?? w.share) * 100}%">${pct(w.did ?? w.share)}</i><span>Week ${i + 1}${w.did != null ? '<br>done' : ''}</span></button>`).join('');
   $('weeks').querySelectorAll('button').forEach((b) => { b.onclick = () => { S.week = +b.dataset.w; render(); $('weeks').children[S.week].focus(); }; });
   renderWeek(); renderHistory();
 }
@@ -163,7 +168,10 @@ function render() {
 function renderWeek() {
   const { plan, actual, kind } = S.view, w = plan.weeks[S.week];
   $('weekText').innerHTML = `<b>From ${esc(fmtDate(w.date))}: train ${many(w.days, 'day')}</b>, and stop each set with about ${many(w.left, 'rep')} left.${w.days < w.sessions.length ? ' Rotate through the sessions below.' : ''}`;
-  $('feel').hidden = $('choose').hidden = kind === 'replay';
+  $('feel').hidden = $('choose').hidden = $('log').hidden = kind === 'replay';
+  $('log').textContent = w.did != null ? `Edit what I lifted in week ${S.week + 1}` : `Enter what I lifted in week ${S.week + 1}`;
+  $('refresh').hidden = S.source !== 'hevy' || kind === 'replay';
+  renderReplan();
   $('feel').querySelectorAll('button').forEach((b) => b.remove());
   for (const [k, label] of Object.entries(FEEL)) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.setAttribute('aria-pressed', S.feel[S.week] === k);
@@ -171,8 +179,8 @@ function renderWeek() {
     $('feel').append(b);
   }
   $('sessions').innerHTML = w.sessions.map((s) => `<article><h3>${esc(s.title)}</h3>${s.exercises.map((e) => {
-    const did = kind === 'replay' && S.week === 0 && actual.get(e.id), off = S.out.has(e.id);
-    return `<div class="lift${off ? ' out' : ''}"><b>${esc(e.title)}</b><span class="do">${e.sets} × ${esc(e.kg && e.reps ? `${e.reps} at ${load(e.kg)}` : dose(e))}</span><small>${{ older: 'Last logged', routine: 'In your routine' }[e.normal.from] || 'Normal'}: ${e.normal.sets} × ${esc(e.normal.kg && e.normal.reps ? `${e.normal.reps} at ${load(e.normal.kg)}` : dose(e.normal))}</small>${kind === 'replay' ? '' : `<button data-x="${esc(e.id)}">${off ? 'Put back' : 'Leave out'}</button>`}${did ? `<span class="did">You really did: ${esc(dose(did))}</span>` : ''}</div>`;
+    const did = kind === 'replay' ? S.week === 0 && actual.get(e.id) : w.lifted?.[e.id], off = S.out.has(e.id);
+    return `<div class="lift${off ? ' out' : ''}"><b>${esc(e.title)}</b><span class="do">${e.sets} × ${esc(e.kg && e.reps ? `${e.reps} at ${load(e.kg)}` : dose(e))}</span><small>${{ older: 'Last logged', routine: 'In your routine' }[e.normal.from] || 'Normal'}: ${e.normal.sets} × ${esc(e.normal.kg && e.normal.reps ? `${e.normal.reps} at ${load(e.normal.kg)}` : dose(e.normal))}</small>${kind === 'replay' ? '' : `<button data-x="${esc(e.id)}">${off ? 'Put back' : 'Leave out'}</button>`}${did ? `<span class="did">You ${kind === 'replay' ? 'really ' : ''}did: ${esc(dose(did))}</span>` : ''}</div>`;
   }).join('')}</article>`).join('');
   $('sessions').querySelectorAll('[data-x]').forEach((b) => { b.onclick = () => { const id = b.dataset.x; S.out.has(id) ? S.out.delete(id) : S.out.add(id); save(); renderWeek(); }; });
   $('send').hidden = kind === 'replay';
@@ -265,6 +273,75 @@ function sendWeek() {
   };
 }
 
+// Results per week: what Hevy has logged since the return, with your own edits on top.
+function results() {
+  return Array.from({ length: Math.max(S.auto.length, S.edits.length) }, (_, i) => {
+    const mine = S.edits[i];
+    if (!mine && !(i in S.auto)) return undefined;
+    if (!mine && S.auto[i] === null) return null;
+    return Object.fromEntries(Object.entries({ ...S.auto[i], ...mine }).filter(([id, v]) => v && !S.out.has(id)));
+  });
+}
+
+function renderReplan() {
+  const { plan, base, kind } = S.view, done = plan.weeks.filter((w) => w.did != null), last = done[done.length - 1], next = last && plan.weeks[last.index + 1];
+  $('replan').hidden = kind === 'replay' || !last; if (!last || kind === 'replay') return;
+  const n = plan.weeks.length, b = base.weeks.length;
+  const behind = next ? [...new Map(next.sessions.flatMap((s) => s.exercises).filter((e) => !S.out.has(e.id) && e.share < next.share - 0.05).map((e) => [e.id, e.title])).values()] : [];
+  $('replan').textContent = `In week ${last.index + 1} you were asked for ${pct(last.share)} and did ${pct(last.did)}. ${next ? `Week ${next.index + 1} now asks for ${pct(next.share)}.` : "You're back to your normal."}`
+    + `${n === b ? ` The plan still takes ${many(n, 'week')}.` : ` The plan now takes ${many(n, 'week')} in total instead of ${b}.`}${behind.length ? ` Still catching up, on lighter loads: ${behind.join(', ')}.` : ''}`;
+}
+
+function logWeek() {
+  const i = S.week, w = S.view.plan.weeks[i], lb = $('unit').value === 'lb', k = lb ? 0.45359237 : 1, auto = S.auto[i] || {};
+  const lifts = [...new Map(w.sessions.flatMap((s) => s.exercises).filter((e) => !S.out.has(e.id)).map((e) => [e.id, e])).values()];
+  const recent = [...S.ws].reverse().slice(0, 10), show = (v) => (v == null ? '' : String(Math.round(v * 100) / 100));
+  const now = w.lifted || {};
+  const field = (n, f, label, asked, v) => `<label>${label}<input data-n="${n}" data-f="${f}" id="log-${n}-${f}" inputmode="decimal" autocomplete="off" placeholder="${show(asked)}" value="${show(v)}"></label>`;
+  openDialog(`<h2>What did you lift in week ${i + 1}?</h2><p>Enter your best set of each exercise. Leave blank anything you skipped. The rest of the plan changes to match.</p>
+    <label>Fill in from a logged workout<select id="logFrom"><option value="">Choose a workout</option>${recent.map((r, n) => `<option value="${n}">${esc(r.title)}, ${fmtDate(r.date, 1)}</option>`).join('')}</select></label>
+    <div class="actions tight"><button id="logAsked">Fill in as planned</button></div>
+    ${lifts.map((e, n) => { const v = now[e.id] || {}; return `<div class="logrow"><b>${esc(e.title)}</b><small>Asked: ${esc(dose(e))}</small><div>${e.kg ? field(n, 'kg', `Weight (${lb ? 'lb' : 'kg'})`, e.kg / k, v.kg && v.kg / k) : ''}${e.reps ? field(n, 'reps', 'Reps', e.reps, v.reps) : ''}${!e.reps && e.seconds ? field(n, 'seconds', 'Seconds', e.seconds, v.seconds) : ''}</div></div>`; }).join('')}
+    <div class="stick"><p id="logState" role="status"></p><div class="actions tight"><button id="logSave" class="primary">Save and replan</button>${S.edits[i] ? '<button id="logClear">Undo my edits</button>' : ''}<button data-close>Cancel</button></div></div>`);
+  const inputs = [...$('dialogBody').querySelectorAll('.logrow input')], of = (n) => inputs.filter((x) => +x.dataset.n === n);
+  const fill = (n, set) => of(n).forEach((x) => { const f = x.dataset.f, v = set[f]; x.value = show(f === 'kg' && v ? v / k : v); });
+  $('logFrom').onchange = () => {
+    const r = recent[$('logFrom').value]; if (!r) return;
+    let hit = 0; lifts.forEach((e, n) => { const sets = r.exercises.filter((x) => x.id === e.id).flatMap((x) => x.sets); if (sets.length) { fill(n, topSet(sets)); hit++; } });
+    $('logState').textContent = hit ? `Filled in ${many(hit, 'exercise')}. You can change any number, or add another workout.` : "That workout has none of this plan's exercises.";
+  };
+  $('logAsked').onclick = () => { lifts.forEach((e, n) => { if (of(n).every((x) => !x.value)) fill(n, e); }); $('logState').textContent = 'Filled in the blanks with what was asked.'; };
+  const finish = () => { save(); $('dialog').close(); compute(); $('replan').scrollIntoView({ block: 'center' }); };
+  $('logSave').onclick = () => {
+    const mine = {};
+    for (const [n, e] of lifts.entries()) {
+      const v = {}; let any = false, bad = null;
+      for (const x of of(n)) {
+        const raw = x.value.trim().replace(',', '.'), num = Number(raw); if (raw) any = true;
+        if (!raw || !(num > 0) || num > 2000) bad = bad || x; else v[x.dataset.f] = x.dataset.f === 'kg' ? num * k : Math.round(num);
+      }
+      if (any && bad) { $('logState').textContent = `Check ${e.title}: fill in every box, or leave them all blank.`; bad.focus(); return; }
+      const had = auto[e.id];
+      if (!any) { if (had) mine[e.id] = null; }
+      else if (!had || ['kg', 'reps', 'seconds'].some((f) => f in v && Math.abs(v[f] - (had[f] || 0)) > 0.01)) mine[e.id] = v;
+    }
+    S.edits[i] = Object.keys(mine).length ? mine : null; finish();
+  };
+  if ($('logClear')) $('logClear').onclick = () => { S.edits[i] = null; finish(); };
+}
+
+// The newest page is enough: it holds the last ten workouts.
+async function refresh() {
+  const b = $('refresh'); b.disabled = true; b.textContent = 'Checking Hevy';
+  try {
+    const { workouts } = await api('workouts?page=1'), have = new Set(S.raw.map((w) => w.id)), fresh = workouts.filter((w) => !have.has(w.id));
+    const before = $('scenario').value; useWorkouts([...new Map([...S.raw, ...workouts].map((w) => [w.id, w])).values()], 'hevy');
+    if (!(before === 'now' && S.status.mode === 'returning') && [...$('scenario').options].some((o) => o.value === before)) { $('scenario').value = before; restore(); }
+    notice(fresh.length ? `Found ${many(fresh.length, 'new workout')}.${S.status.mode === 'returning' ? ' Your comeback has been updated from what you lifted.' : ''}` : 'No new workouts in Hevy yet.');
+  } catch (e) { notice(e.message); }
+  b.disabled = false; b.textContent = 'Check Hevy for new workouts'; $('notice').scrollIntoView({ block: 'center' });
+}
+
 async function shareCard() {
   const c = document.createElement('canvas'), g = c.getContext('2d'), { plan, kind, brk } = S.view; c.width = 1080; c.height = 1080;
   await document.fonts?.load('700 100px "Barlow Condensed"').catch(() => {});
@@ -279,11 +356,11 @@ async function shareCard() {
   openDialog(`<h2>Your share card</h2><img alt="Comeback share card" src="${url}"><p>It shows your days off and weekly percentages, not your weights.</p><div class="actions">${preview ? '' : `<a class="button primary" download="comeback.png" href="${url}">Download</a>`}<button data-close>Close</button></div>`);
 }
 
-for (const id of ['away', 'returnDate', 'reason', 'unit']) $(id).addEventListener('input', () => { if (id === 'unit') store.set('unit', $('unit').value); if (S.view) compute(); });
+for (const id of ['away', 'returnDate', 'reason', 'unit']) $(id).addEventListener('input', () => { if (id === 'unit') store.set('unit', $('unit').value); if (id === 'reason' && S.view) save(); if (S.view) compute(); });
 $('scenario').addEventListener('change', restore);
 $('setup').addEventListener('submit', (e) => e.preventDefault());
 $('file').onchange = () => { const f = $('file').files[0]; $('file').value = ''; if (f) loadFile(f); };
-$('choose').onclick = pickRoutines; $('send').onclick = sendWeek; $('share').onclick = shareCard;
+$('choose').onclick = pickRoutines; $('log').onclick = logWeek; $('refresh').onclick = refresh; $('send').onclick = sendWeek; $('share').onclick = shareCard;
 let sized = innerWidth; addEventListener('resize', () => { if (S.view && innerWidth !== sized) { sized = innerWidth; renderHistory(); } });
 
 const ERRORS = { setup: 'Hevy sign-in is not set up on this site yet.', state: 'That sign-in took too long or was opened in another tab. Please try again.', declined: 'Hevy was not connected. You can keep looking at the sample.', exchange: 'Hevy did not complete the sign-in. Please try again.' };

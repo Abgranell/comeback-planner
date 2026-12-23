@@ -31,7 +31,7 @@ export function normalise(raw) {
   return raw
     .filter((w) => w && w.start_time && !Number.isNaN(+new Date(w.start_time)))
     .map((w) => ({
-      id: w.id, routineId: w.routine_id || null, title: w.title || 'Workout', date: new Date(w.start_time),
+      id: w.id, routineId: w.routine_id || null, title: (w.title || 'Workout').replace(/^Comeback week \d+: /, ''), date: new Date(w.start_time),
       exercises: (w.exercises || []).map((e) => ({
         id: e.exercise_template_id || e.title, title: e.title || 'Exercise',
         superset: e.superset_id ?? null, sets: (e.sets || []).filter(isWorking),
@@ -105,7 +105,8 @@ export function status(ws, now = new Date()) {
   const breaks = findBreaks(ws, now), last = ws[ws.length - 1].date, since = daysBetween(last, now);
   if (since >= breakThreshold(ws)) return { mode: 'away', since, breaks };
   const b = breaks[breaks.length - 1];
-  if (b && daysBetween(b.end, now) <= 42 && b.lifts.length && b.curve.length && b.curve[b.curve.length - 1].share < RULES.backAt)
+  const ago = b && daysBetween(b.end, now), level = b?.curve.length ? b.curve[b.curve.length - 1].share : 1;
+  if (b && (ago <= 42 || (ago <= 84 && level < RULES.backAt)))
     return { mode: 'returning', since, breaks, current: b };
   return { mode: 'steady', since, breaks };
 }
@@ -119,7 +120,7 @@ function interpolate(table, x) {
   return table[table.length - 1][1];
 }
 
-export function choosePace(days, reason, past, already = null) {
+export function choosePace(days, reason, past) {
   const base = interpolate(RULES.start, days);
   const like = past.filter((b) => b.lifts.length >= 2 && b.days >= days / 2 && b.days <= days * 2);
   const kept = median(like.map((b) => b.retained));
@@ -131,10 +132,6 @@ export function choosePace(days, reason, past, already = null) {
   const timed = like.filter((b) => b.backDays != null).map((b) => Math.max(1, Math.ceil(b.backDays / 7)));
   if (timed.length) weeks = clamp(Math.round((weeks + median(timed)) / 2), 2, 12);
   if (reason === 'injury') weeks += 2;
-  if (already) { // some weeks of the return are already done: carry on from the level reached
-    start = clamp(Math.max(start, already.share - 0.05), 0.4, 0.97);
-    weeks = Math.max(2, weeks - already.weeks);
-  }
   return { start, weeks, base, like, kept, backDays: median(like.filter((b) => b.backDays != null).map((b) => b.backDays)) };
 }
 
@@ -207,20 +204,73 @@ function prescribe(ex, n, share, setShare, unit) {
   return out;
 }
 
-export function buildPlan(ws, { breakStart, returnDate, reason = 'life', unit = 'kg', feel = [], past = [], already = null, chosen = null }) {
+// The set that counts: the strongest one by estimated max, or the longest when there is no weight.
+export function topSet(sets) {
+  const score = (s) => (s.weight_kg > 0 && s.reps > 0 ? 1e6 + s.weight_kg * (1 + Math.min(s.reps, RULES.maxReps) / 30) : (s.reps || 0) * 1e3 + (s.duration_seconds || 0));
+  const s = sets.reduce((t, x) => (score(x) > score(t) ? x : t));
+  return { kg: s.weight_kg > 0 ? s.weight_kg : null, reps: s.reps || null, seconds: s.duration_seconds || null };
+}
+
+// What was lifted in each week since `from`: [{ exerciseId: set }]. A finished week with nothing in it is null.
+export function liftedByWeek(ws, from, now) {
+  const out = Array.from({ length: Math.floor(daysBetween(from, now) / 7) + 1 }, () => ({}));
+  for (const w of ws) {
+    const i = Math.floor(daysBetween(from, w.date) / 7);
+    if (w.date < from || !out[i]) continue;
+    for (const e of w.exercises) (out[i][e.id] ||= []).push(...e.sets);
+  }
+  return out.map((o, i) => (!Object.keys(o).length && i < out.length - 1 ? null : Object.fromEntries(Object.entries(o).map(([k, v]) => [k, topSet(v)]))));
+}
+
+// The share of your normal that a set was worth. More reps than asked count too.
+export function achieved(set, ex, asked = 0) {
+  const n = ex.normal, est = (kg, reps) => kg * (1 + Math.min(reps, Math.max(RULES.maxReps, n.reps)) / 30);
+  let share = null, met = false;
+  if (n.kg && n.reps && !isAssisted(ex.title)) {
+    if (set.kg > 0 && set.reps > 0) { share = est(set.kg, set.reps) / est(n.kg, n.reps); met = set.kg >= ex.kg - 0.05 && set.reps >= ex.reps; }
+  } else if (n.reps) { if (set.reps > 0) { share = set.reps / n.reps; met = set.reps >= ex.reps; } }
+  else if (n.seconds && set.seconds > 0) { share = set.seconds / n.seconds; met = set.seconds >= ex.seconds; }
+  if (share == null) return null;
+  return clamp(met ? Math.max(share, asked) : share, 0.4, 1); // plates round down, so doing what was asked counts as the full share
+}
+
+export function buildPlan(ws, { breakStart, returnDate, reason = 'life', unit = 'kg', feel = [], done = [], past = [], chosen = null }) {
   const days = daysBetween(breakStart, returnDate);
-  const pace = choosePace(days, reason, past, already);
+  const pace = choosePace(days, reason, past);
   const { sessions, normal, perWeek } = usualSessions(ws, breakStart, chosen);
-  const from = already ? already.from : returnDate, last = pace.weeks - 1, weeks = [];
-  for (let i = 0, stage = 0; i < 26; i++) {
-    const t = stage / last, sore = feel[i - 1] === 'pain';
-    const share = (pace.start + (1 - pace.start) * t) * (sore ? 0.9 : 1);
-    const setShare = Math.min(1, 0.6 + 0.8 * t);
-    weeks.push({ index: i, date: addDays(from, i * 7), share, stage, sore, left: Math.round(4 - 2 * t),
+  const last = pace.weeks - 1, weeks = [], lifts = new Map(); // lifts: own progress, once a lift has a result
+  const shareAt = (stage) => pace.start + (1 - pace.start) * stage / last;
+  const stageAt = (share) => Math.min(last, (share - pace.start) / (1 - pace.start) * last);
+  const full = (min) => stage >= min && [...lifts.values()].every((x) => x >= min);
+  let stage = 0;
+  for (let i = 0; i < 26; i++) {
+    const t = clamp(stage / last, 0, 1), sore = feel[i - 1] === 'pain', ease = sore ? 0.9 : 1, askedFull = full(last - 1e-9);
+    const share = shareAt(stage) * ease, setShare = Math.min(1, 0.6 + 0.8 * t);
+    const week = { index: i, date: addDays(returnDate, i * 7), share, sore, left: Math.round(4 - 2 * t),
       days: Math.max(1, Math.min(perWeek, Math.ceil(perWeek * (0.67 + 0.66 * t)))),
-      sessions: sessions.map((s) => ({ id: s.id, routineId: s.routineId, title: s.title, exercises: s.exercises.map((e) => prescribe(e, normal.get(e.id), share, setShare, unit)) })) });
-    if (stage >= last && !sore && feel[i] !== 'pain' && feel[i] !== 'hard') break;
-    stage = clamp(stage + ({ easy: 2, hard: 0, pain: -1 }[feel[i]] ?? 1), 0, last);
+      sessions: sessions.map((s) => ({ id: s.id, routineId: s.routineId, title: s.title, exercises: s.exercises.map((e) => {
+        const own = shareAt(lifts.get(e.id) ?? stage) * ease;
+        return { ...prescribe(e, normal.get(e.id), own, setShare, unit), share: own };
+      }) })) };
+    weeks.push(week);
+    if (done[i]) {
+      const got = new Map();
+      for (const e of week.sessions.flatMap((s) => s.exercises)) {
+        const x = done[i][e.id] && achieved(done[i][e.id], e, e.share);
+        if (x != null && x !== false) got.set(e.id, x);
+      }
+      if (got.size) {
+        week.did = median([...got.values()]); week.lifted = done[i];
+        for (const [id, x] of got) lifts.set(id, stageAt(x));
+        stage = stageAt(week.did);
+      }
+    }
+    if (askedFull && !sore && full(stageAt(RULES.backAt)) && feel[i] !== 'pain' && feel[i] !== 'hard') break;
+    // Next week is one step up from what you did. A week without training holds.
+    const step = { easy: 2, hard: 0, pain: -1, right: 1 }[feel[i]] ?? (done[i] === null ? 0 : 1);
+    const move = (x) => clamp(x + step, Math.min(0, x), last);
+    stage = move(stage);
+    for (const [id, x] of lifts) lifts.set(id, move(x));
   }
   return { days, pace, perWeek, weeks, returnDate };
 }
@@ -228,7 +278,7 @@ export function buildPlan(ws, { breakStart, returnDate, reason = 'life', unit = 
 // Replay: the plan uses only what was known before the break, then we look at what really happened.
 export function replay(ws, brk, opts) {
   const known = ws.filter((w) => w.date <= brk.start);
-  const plan = buildPlan(known, { ...opts, chosen: null, breakStart: brk.start, returnDate: brk.end, past: findBreaks(known, brk.start) });
+  const plan = buildPlan(known, { ...opts, chosen: null, done: [], breakStart: brk.start, returnDate: brk.end, past: findBreaks(known, brk.start) });
   const actual = new Map();
   for (const w of ws) {
     if (w.date < brk.end || daysBetween(brk.end, w.date) >= 7) continue;

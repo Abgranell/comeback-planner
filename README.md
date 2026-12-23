@@ -9,6 +9,7 @@ Been away from the gym? Comeback Planner reads your Hevy history, looks at how y
 - **Finds your breaks** and shows how strong your first sessions back were, and how long your lifts took to recover.
 - **Plans the return** from your own sessions and normal weights, with fewer sets and lighter loads at first.
 - **Uses the routines you pick,** from your saved Hevy routines or workouts you have logged. By default it uses the sessions you did most before the break.
+- **Replans from what you really lift.** New Hevy workouts fill in each week, or you can enter or edit the numbers. Each lift then continues one step up from what you did, so the plan gets shorter or longer.
 - **Adjusts to you.** Say a week felt easy, too hard or that something hurt, and the later weeks change.
 - **Replays an old break.** The plan is built only from what was known before it, next to what you really lifted.
 - **Saves a week to Hevy** as routines, after showing you each one. Later weeks update the same routines.
@@ -27,6 +28,7 @@ There is a made-up lifter to explore without connecting an account.
 | Strength | Estimated one-rep max (Epley), sets of 12 reps or fewer, no warm-ups or drop sets |
 | Back to old strength | First session at 97% of the median of your three best sessions before the break |
 | Starting weight | A cautious rule of thumb by days off, blended with your own similar breaks |
+| After a logged week | Next week is one step above what you did, lift by lift. A week with no training repeats |
 | Similar break | Between half and twice as long |
 
 Lifts that never recovered in the log count as not recovered. The rule of thumb is our judgement and not a study result; it is in `RULES` in `public/engine.js`. The app cannot tell a deliberately light session from lost strength. It is not medical advice.
