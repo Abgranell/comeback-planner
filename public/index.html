@@ -5,42 +5,58 @@
 <meta name="viewport" content="width=device-width">
 <title>Comeback Planner</title>
 <meta name="claude:search" content="A gym comeback planner for people returning after a break. It shows a training timeline with past breaks, how quickly lifts came back before, and a week-by-week return plan with a loaded barbell picture. You can load a Hevy CSV export, and set the reason, dates and how each week felt. Blue first screen, competition plate colours.">
-<meta name="description" content="Been away from the gym? Get a way back based on how you came back last time.">
+<meta name="description" content="Been away from the gym? Plan your way back to your normal weights, based on how you came back last time.">
+<meta property="og:title" content="Comeback Planner">
+<meta property="og:description" content="Been away from the gym? Plan your way back to your normal weights, from your own Hevy history.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://comeback-planner.abgvilatzara.workers.dev/">
+<meta property="og:image" content="https://comeback-planner.abgvilatzara.workers.dev/og.png">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body class="loading">
 <header class="hero">
   <nav><strong>Comeback Planner</strong><span id="account"></span></nav>
+  <p class="what">Plans your way back to your normal gym weights after a break, from your own Hevy history.</p>
   <p id="notice" role="status" hidden></p>
-  <input id="file" type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" class="visually-hidden" aria-label="Load my Hevy export">
-  <details id="how"><summary>How to get your Hevy export</summary><p>In the Hevy app, open Profile, then Settings, Export &amp; Import Data, Export Data, and Export Workouts. Save the file, then choose it here. It is read in your browser and not uploaded.</p></details>
   <div class="lead">
-    <div><h1 id="headline">Loading your training</h1><p id="summary"></p></div>
+    <div><p id="example" class="tag" hidden>Example with a made-up lifter</p><h1 id="headline">Loading your training</h1><p id="summary"></p><progress id="progress" max="1" value="0" hidden></progress><div id="heroActions" class="actions tight"></div></div>
     <form id="setup" aria-label="Your break">
       <label>Plan for<select id="scenario"></select></label>
+      <label id="leaveBox" hidden>Last day before I go<input id="leave" type="date"></label>
       <label id="awayBox" hidden>Days I'll be away<input id="away" type="number" inputmode="numeric" min="7" max="365" value="14"></label>
-      <label id="returnBox">First day back<input id="returnDate" type="date"></label>
-      <label>Reason<select id="reason"><option value="life">Life got busy</option><option value="holiday">Holiday</option><option value="illness">Illness</option><option value="injury">Injury</option></select></label>
-      <label>Units<select id="unit"><option>kg</option><option>lb</option></select></label>
+      <details id="more"><summary>Reason, dates and units</summary><div>
+        <label id="returnBox">First day back<input id="returnDate" type="date"></label>
+        <label>Reason<select id="reason"><option value="life">Life got busy</option><option value="holiday">Holiday</option><option value="illness">Illness</option><option value="injury">Injury</option></select></label>
+        <label>Units<select id="unit"><option>kg</option><option>lb</option></select></label>
+      </div></details>
     </form>
   </div>
   <figure id="barFigure"><div id="bar"></div><figcaption id="barCaption"></figcaption></figure>
 </header>
 <main id="content">
   <section>
-    <h2 id="planTitle">Your way back</h2>
-    <p id="planWhy"></p>
-    <p id="caution" class="caution" hidden></p>
+    <h2 id="planTitle">Your weeks</h2>
     <div id="weeks" class="weeks" role="group" aria-label="Week"></div>
-    <div class="weekhead"><p id="weekText"></p>
-      <fieldset id="feel"><legend>How did this week feel?</legend></fieldset></div>
+    <p id="weekText"></p>
     <p id="replan" class="replan" role="status" hidden></p>
-    <div class="actions tools"><button id="log" class="primary">Enter what I lifted</button><button id="refresh" hidden>Check Hevy for new workouts</button><button id="choose">Choose routines</button></div>
+    <p id="caution" class="caution" hidden></p>
     <div id="sessions"></div>
-    <div class="actions"><button id="send" class="primary">Send this week to Hevy</button><button id="share">Make a share card</button></div>
+    <div class="actions"><button id="send" class="primary">Save this week to Hevy</button><button id="choose">Choose routines</button><button id="share">Make a share card</button></div>
     <p id="sendNote" class="small"></p>
+    <p id="laterNote" class="small" hidden></p>
+    <div id="after">
+      <h2>After you train</h2>
+      <p>Log what you really lifted and the rest of the plan changes to match.</p>
+      <div class="actions tight"><button id="log">Enter what I lifted</button><button id="refresh" hidden>Check Hevy for new workouts</button></div>
+      <fieldset id="feel"><legend>How did this week feel?</legend><div id="feelButtons" class="chips"></div></fieldset>
+      <fieldset id="hurt" hidden><legend>Which exercise hurt? Tap it to leave it out of the plan.</legend><div id="hurtButtons" class="chips"></div></fieldset>
+    </div>
+    <h2 id="whyTitle">Why these weights</h2>
+    <dl id="whyNumbers" class="why"></dl>
+    <p id="planWhy"></p>
   </section>
   <section id="historySection">
     <h2 id="historyTitle"></h2><p id="historyText"></p>
@@ -58,10 +74,15 @@
       <li>If you have few past breaks, the plan leans on a cautious rule of thumb. That rule is our judgement, not a study result.</li>
       <li>It is not medical advice. After an injury or serious illness, get clearance from a professional first, and stop if something hurts.</li>
     </ul>
-    <p class="small">Your workouts are not stored on a server. An export file you load stays in this browser until you remove it. Not made by or affiliated with Hevy.</p>
+    <p class="small">Your workouts are not stored on a server. Not made by or affiliated with Hevy.</p>
+  </section>
+  <section id="dataSection">
+    <h2>No account connected?</h2>
+    <p>You can load your Hevy export instead. In the Hevy app, open Profile, then Settings, Export &amp; Import Data, Export Data, and Export Workouts. Save the file, then choose it here. It is read in your browser and not uploaded.</p>
+    <input id="file" type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" class="visually-hidden" aria-label="Load my Hevy export"><label class="button filepick" for="file">Load my Hevy export</label>
   </section>
 </main>
-<dialog id="dialog"><div id="dialogBody"></div></dialog>
+<dialog id="dialog" aria-label="Comeback Planner"><div id="dialogBody" tabindex="-1"></div></dialog>
 <div id="tip" hidden></div>
 <script type="module" src="app.js"></script>
 </body>

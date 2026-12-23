@@ -31,13 +31,14 @@ const cookieIn = (req, name) => req.headers.get('Cookie')?.split(/;\s*/).find((c
 const cookieOut = (url, name, value, age) =>
   `${name}=${value}; Path=/; Max-Age=${age}; HttpOnly; SameSite=Lax${url.protocol === 'https:' ? '; Secure' : ''}`;
 
+// Returns tokens, or { rejected } saying whether Hevy refused them (as opposed to being briefly unavailable).
 async function exchange(env, params) {
   const res = await fetch(TOKEN, { method: 'POST', redirect: 'manual',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-    body: new URLSearchParams({ client_id: env.HEVY_CLIENT_ID, client_secret: env.HEVY_CLIENT_SECRET, ...params }) });
-  if (!res.ok) return null;
+    body: new URLSearchParams({ client_id: env.HEVY_CLIENT_ID, client_secret: env.HEVY_CLIENT_SECRET, ...params }) }).catch(() => null);
+  if (!res?.ok) return { rejected: res?.status === 400 || res?.status === 401 };
   const t = await res.json().catch(() => null);
-  if (!t?.access_token || !t.refresh_token || !(t.expires_in > 0)) return null;
+  if (!t?.access_token || !t.refresh_token || !(t.expires_in > 0)) return { rejected: false };
   return { a: t.access_token, r: t.refresh_token, x: Date.now() + t.expires_in * 1000 };
 }
 async function sessionCookie(env, url, tokens) {
@@ -71,6 +72,7 @@ export function cleanRoutine(r) {
   return { title: r.title.slice(0, 100), notes: String(r.notes || '').slice(0, 500), exercises };
 }
 
+const BUSY = 'Could not reach Hevy. Try again in a moment.';
 const MESSAGES = {
   401: 'Your Hevy connection has expired. Please connect again.',
   403: 'Hevy refused this. The connection may lack permission, or a free account may already have its maximum number of routines.',
@@ -97,7 +99,7 @@ async function handle(req, env) {
     if (!expected || expected !== url.searchParams.get('state')) return go('?error=state');
     if (!code) return go('?error=declined');
     const tokens = await exchange(env, { grant_type: 'authorization_code', code, redirect_uri });
-    if (!tokens) return go('?error=exchange');
+    if (!tokens.a) return go('?error=exchange');
     headers.append('Set-Cookie', await sessionCookie(env, url, tokens));
     return go('');
   }
@@ -130,10 +132,13 @@ async function handle(req, env) {
   const headers = {};
   if (tokens.x - Date.now() < (page === 1 ? 10 : 1) * 60000) {
     tokens = await exchange(env, { grant_type: 'refresh_token', refresh_token: tokens.r });
-    if (!tokens) return json({ error: MESSAGES[401] }, 401, { 'Set-Cookie': cookieOut(url, 'session', '', 0) });
+    if (!tokens.a && !tokens.rejected) return json({ error: BUSY }, 503); // keep the session: this may pass
+    if (!tokens.a) return json({ error: MESSAGES[401] }, 401, { 'Set-Cookie': cookieOut(url, 'session', '', 0) });
     headers['Set-Cookie'] = await sessionCookie(env, url, tokens);
   }
-  const res = await fetch(target, { ...init, redirect: 'manual', headers: { Authorization: `Bearer ${tokens.a}`, Accept: 'application/json', ...(init.body ? { 'Content-Type': 'application/json' } : {}) } });
+  const res = await fetch(target, { ...init, redirect: 'manual', headers: { Authorization: `Bearer ${tokens.a}`, Accept: 'application/json', ...(init.body ? { 'Content-Type': 'application/json' } : {}) } }).catch(() => null);
+  if (!res) return json({ error: BUSY }, 502, headers); // headers may carry a renewed session
+  if (res.headers.get('Retry-After')) headers['Retry-After'] = res.headers.get('Retry-After');
   if (!res.ok) return json({ error: MESSAGES[res.status] || `Hevy returned an error (${res.status}). ${init.body ? 'Check your routines in Hevy before trying again.' : 'Try again later.'}` }, res.status >= 400 ? res.status : 502, headers);
   const data = await res.json().catch(() => null);
   if (init.body) { const r = Array.isArray(data?.routine) ? data.routine[0] : data?.routine; return json({ id: r?.id || null }, 200, headers); }
@@ -144,6 +149,6 @@ async function handle(req, env) {
 export default {
   async fetch(req, env) {
     try { return await handle(req, env); }
-    catch (e) { console.error(e?.message); return fail(502, 'Could not reach Hevy. Try again in a moment.'); }
+    catch (e) { console.error(e?.message); return fail(502, BUSY); }
   },
 };

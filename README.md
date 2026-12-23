@@ -2,53 +2,62 @@
 
 **Try it: https://comeback-planner.abgvilatzara.workers.dev**
 
-Been away from the gym? Comeback Planner reads your Hevy history, looks at how you came back from earlier breaks, and gives you a week-by-week way back to your normal weights. As you train, it replans from what you really lifted.
+Been away from the gym? Comeback Planner reads your Hevy history, measures how you came back from earlier breaks, and answers one question: **what should I lift this week?** As you train, it replans from what you really lifted.
 
-Built for [Hevy Labs](https://www.hevyapp.com/labs/), Niche solution category.
+Built for [Hevy Labs](https://www.hevyapp.com/labs/), Insight category.
 
-![A four-week plan after 47 days away, with a barbell loaded for week 1](screenshots/1-plan.png)
+![Five weeks back after 47 days away, with a barbell loaded for week 1](screenshots/1-plan.png)
 
 ## Try it in a minute
 
-1. Open the site and tap **Connect Hevy**. To look around first, use the made-up lifter that is already loaded.
-2. Not on a break? Under **Plan for**, choose "A break I'm about to take", or replay an old break.
-3. Tap **Choose routines** to pick what goes in the plan.
-4. Tap **Enter what I lifted** and change a few numbers to see the plan adapt.
-5. Tap **Send this week to Hevy**. You see every routine before anything is saved.
+1. Open the site and tap **Connect Hevy**. To look around first, use the example lifter that is already loaded.
+2. Tap **Test it on your last break**. The plan is built only from what was known before that break, then compared with what you really lifted.
+3. No break in your history? Choose "A break I'm about to take" under **Plan for**, or tap **See an example comeback**.
+4. Tap **Enter what I lifted**, change a few numbers and see the plan adapt.
+5. Tap **Save this week to Hevy**. You see every routine before anything is saved.
 
 You can also load Hevy's workout export (CSV) instead of connecting. Saving routines to Hevy needs a connected account.
 
 ## What it does
 
 - **Finds your breaks** and shows how strong your first sessions back were, and how long your lifts took to recover.
-- **Plans the return** from your own weights, with lighter loads and fewer sets at first.
+- **Plans the return** by blending a cautious rule of thumb with your own past comebacks. It shows both numbers, so you can see what your history changed.
+- **Tests itself.** Replay an old break and get a verdict: too cautious, too heavy or about right.
 - **Uses the routines you pick,** from your saved Hevy routines or workouts you have logged. By default it uses the sessions you did most before the break.
-- **Replans from what you really lift.** Workouts logged since your return fill in each week, and you can edit any number. The plan gets shorter or longer to match.
-- **Listens to how it felt.** Say a week was easy, too hard, or that something hurt, and the next weeks change.
-- **Replays an old break.** The plan is built only from what was known before it, next to what you really lifted.
+- **Replans from what you really lift,** exercise by exercise. New Hevy workouts fill in each week, and you can edit any number.
+- **Listens to how it felt.** If something hurt, the next week is 10% lighter, the plan climbs from there, and you can leave that exercise out in one tap.
 - **Saves a week to Hevy** as routines. Later weeks update the same routines and leave your others alone.
 
-![How strength came back after two past breaks](screenshots/2-past-breaks.png)
+![An old break replayed, with a verdict on the plan](screenshots/2-replay.png)
 
-![Week 1 done at 85% instead of 80%, and the later weeks replanned](screenshots/3-replanned.png)
+![Past breaks and how strength came back after each one](screenshots/3-past-breaks.png)
+
+| On a phone | After logging a week | Before saving to Hevy |
+| --- | --- | --- |
+| ![The plan on a phone](screenshots/4-phone.png) | ![Week 1 logged and the later weeks replanned](screenshots/5-replanned.png) | ![Every routine is shown before it is saved](screenshots/6-save.png) |
+
+The screenshots use made-up training data.
 
 ## How the numbers work
 
 | Step | Rule |
 | --- | --- |
-| Break | A gap of at least 14 days, or three times your usual gap if that is longer |
-| Your normal | Median top set over up to six sessions in the 56 days before the break, else older sessions, else the routine's own targets |
+| Break | A gap in lifting of at least 14 days, or three times your usual gap if that is longer. A run doesn't end it |
+| Your normal | The middle one of your top sets over up to six sessions in the last 56 days of training before the break, else older sessions, else the routine's own targets |
 | Strength | Estimated one-rep max (Epley), sets of 12 reps or fewer, no warm-ups or drop sets |
 | Back to old strength | First session at 97% of the median of your three best sessions before the break |
 | Similar break | Between half and twice as long |
-| Starting weight | A cautious rule of thumb by days off, blended with your own similar breaks. Lower after illness or injury |
-| After a logged week | Next week is one step above what you did, lift by lift. A week with no training repeats |
+| Starting weight | A cautious rule of thumb by days off, blended with your own similar breaks. 5 points lower after illness, 10 after injury |
+| After a logged week | Each lift you logged goes one step above what you did. A lift you didn't log waits at the same weight |
+| Unlikely results | Anything far above your normal asks you to confirm, and never raises a weight by itself |
+| Failed comebacks | Counted, and never used to make a plan shorter |
 
 ### What it can't tell you
 
 - It sees what you lifted, not what you could have lifted. A light session may have been a choice.
 - The starting rule of thumb is our judgement, not a study result. It is in `RULES` in `public/engine.js`.
 - Lifts that never recovered in the log count as not recovered, so they can't flatter the average.
+- It reads your latest 600 workouts, so older breaks may be missing.
 - It is not medical advice. After an injury or serious illness, get clearance from a professional first.
 
 ## Privacy
@@ -57,6 +66,7 @@ You can also load Hevy's workout export (CSV) instead of connecting. Saving rout
 - Hevy tokens are held in an encrypted, HttpOnly cookie on your device. The client secret never reaches the browser.
 - From connected accounts, notes, descriptions and photos are dropped before data reaches the page.
 - Your choices, edits and any export file you load stay in your browser.
+- Fonts load from Google Fonts.
 - Nothing is used to train AI.
 
 It asks Hevy for two permissions: `read-workout`, to read your history, and `modify-routine`, to list your routines and save the plan.

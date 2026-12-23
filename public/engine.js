@@ -7,6 +7,7 @@ export const RULES = {
   lookbackDays: 56, // "your normal" is read from this window before the break
   firstBackDays: 28, // a lift must reappear this soon to count as "first session back"
   backAt: 0.97, // a lift is "back" at 97% of its old estimated max
+  implausible: 1.5, // a result this far above normal is treated as a typo
   maxReps: 12, // estimated max is unreliable above this
   // Cautious starting points [days off, share of your normal weight]. A rule of thumb, not a study result.
   start: [[7, 0.97], [14, 0.92], [28, 0.85], [56, 0.78], [112, 0.68], [182, 0.6], [365, 0.5]],
@@ -60,14 +61,20 @@ function maxesByLift(workouts) {
   return out;
 }
 
-export function breakThreshold(ws) {
-  const gaps = ws.slice(1).map((w, i) => daysBetween(ws[i].date, w.date)).filter((g) => g > 0);
+// A run or a stretch class shouldn't end a break from lifting, unless that is mostly what someone logs.
+export function liftingDays(ws) {
+  const lifting = ws.filter((w) => w.exercises.some((e) => e.sets.some((s) => s.reps > 0)));
+  return lifting.length >= ws.length / 2 ? lifting : ws;
+}
+
+export function breakThreshold(all) {
+  const ws = liftingDays(all), gaps = ws.slice(1).map((w, i) => daysBetween(ws[i].date, w.date)).filter((g) => g > 0);
   return Math.max(RULES.breakDays, Math.round(3 * (median(gaps) || 0)));
 }
 
 // Every past gap long enough to be a break, with what happened to each lift afterwards.
-export function findBreaks(ws, now = new Date()) {
-  const min = breakThreshold(ws), gaps = [];
+export function findBreaks(all, now = new Date()) {
+  const ws = liftingDays(all), min = breakThreshold(ws), gaps = [];
   for (let i = 1; i < ws.length; i++) {
     const days = daysBetween(ws[i - 1].date, ws[i].date);
     if (days >= min) gaps.push({ start: ws[i - 1].date, end: ws[i].date, days });
@@ -102,13 +109,23 @@ export function findBreaks(ws, now = new Date()) {
 
 export function status(ws, now = new Date()) {
   if (!ws.length) return { mode: 'empty' };
-  const breaks = findBreaks(ws, now), last = ws[ws.length - 1].date, since = daysBetween(last, now);
-  if (since >= breakThreshold(ws)) return { mode: 'away', since, breaks };
-  const b = breaks[breaks.length - 1];
-  const ago = b && daysBetween(b.end, now), level = b?.curve.length ? b.curve[b.curve.length - 1].share : 1;
-  if (b && (ago <= 42 || (ago <= 84 && level < RULES.backAt)))
-    return { mode: 'returning', since, breaks, current: b };
-  return { mode: 'steady', since, breaks };
+  const days = liftingDays(ws), breaks = findBreaks(ws, now), last = days[days.length - 1].date, since = daysBetween(last, now);
+  const all = { since, breaks, last };
+  if (since >= breakThreshold(ws)) return { ...all, mode: 'away' };
+  // Long comebacks stay open while lifts are still short of normal, or when we can't measure them.
+  const b = breaks[breaks.length - 1], ago = b && daysBetween(b.end, now), level = b?.curve.length ? b.curve[b.curve.length - 1].share : null;
+  if (b && (ago <= 42 || (level == null ? ago <= 84 : level < RULES.backAt && ago <= 182))) return { ...all, mode: 'returning', current: b };
+  return { ...all, mode: 'steady' };
+}
+
+// Someone who logs in pounds has weights that land on whole pounds, not on half kilos.
+export function guessUnit(ws) {
+  let kg = 0, lb = 0;
+  for (const w of ws.slice(-60)) for (const e of w.exercises) for (const { weight_kg: x } of e.sets) if (x > 0) {
+    const off = (v, step) => Math.abs(v / step - Math.round(v / step)) * step;
+    if (off(x, 0.25) < 0.011) kg++; else if (off(x / LB, 0.5) < 0.03) lb++;
+  }
+  return lb > kg ? 'lb' : 'kg';
 }
 
 function interpolate(table, x) {
@@ -129,18 +146,32 @@ export function choosePace(days, reason, past) {
   start = clamp(start + (RULES.reason[reason] ?? 0), 0.4, 0.97);
 
   let weeks = clamp(Math.round(days / 14) + 1, 2, 10);
-  const timed = like.filter((b) => b.backDays != null).map((b) => Math.max(1, Math.ceil(b.backDays / 7)));
-  if (timed.length) weeks = clamp(Math.round((weeks + median(timed)) / 2), 2, 12);
+  // A comeback that never got there counts as endless, so it can't make the plan shorter.
+  const typical = median(like.map((b) => b.backDays ?? Infinity));
+  if (typical != null && Number.isFinite(typical)) weeks = clamp(Math.round((weeks + Math.max(1, Math.ceil(typical / 7))) / 2), 2, 12);
   if (reason === 'injury') weeks += 2;
-  return { start, weeks, base, like, kept, backDays: median(like.filter((b) => b.backDays != null).map((b) => b.backDays)) };
+  return { start, weeks, base, like, kept, backDays: Number.isFinite(typical) ? typical : null, recovered: like.filter((b) => b.backDays != null).length, cut: -(RULES.reason[reason] ?? 0) };
 }
 
 const jaccard = (a, b) => { const n = [...a].filter((x) => b.has(x)).length; return n / (a.size + b.size - n); };
 
+// The last `days` of training before a date. Time off doesn't count, so a recent break can't hide your usual sessions.
+export function trainingWindow(ws, until, days = RULES.lookbackDays) {
+  const known = ws.filter((w) => w.date <= until), min = breakThreshold(known), out = [];
+  let used = 0;
+  for (let i = known.length - 1; i >= 0; i--) {
+    const gap = out.length ? daysBetween(known[i].date, known[i + 1].date) : 0;
+    if (gap < min) used += gap;
+    if (used > days) break;
+    out.unshift(known[i]);
+  }
+  return { ws: out, span: Math.max(7, Math.min(used, days) + 1) };
+}
+
 // Logged workouts grouped by shared exercises (titles are often generic), newest first.
 export function groupSessions(ws, breakStart, days = RULES.lookbackDays) {
   const groups = [];
-  for (const w of ws.filter((x) => x.date <= breakStart && daysBetween(x.date, breakStart) <= days).reverse()) {
+  for (const w of trainingWindow(ws, breakStart, days).ws.reverse()) {
     const ids = new Set(w.exercises.map((e) => e.id));
     const g = groups.find((x) => jaccard(x.ids, ids) >= 0.5);
     if (g) g.count++; else groups.push({ ids, count: 1, workout: w });
@@ -162,18 +193,17 @@ function normalFor(ex, win, known) {
   let from = 'recent', seen = find(win);
   if (!seen.length) { from = 'older'; seen = find(known); }
   if (!seen.length) { from = 'routine'; seen = [ex]; }
-  const tops = seen.map((e) => e.sets.reduce((t, x) => ((x.weight_kg || 0) > (t.weight_kg || 0) ? x : t)));
-  const pick = (k) => median(tops.map((t) => t[k]).filter((v) => v > 0));
-  return { from, kg: pick('weight_kg'), reps: Math.round(pick('reps') || 0) || null,
-    seconds: pick('duration_seconds'), meters: pick('distance_meters'), metric: pick('custom_metric'),
+  // A set you really did: the middle one by strength, not separate averages of weight and reps.
+  const tops = seen.map((e) => topSet(e.sets)).sort((a, b) => score(a) - score(b)), mid = tops[(tops.length - 1) >> 1];
+  const pick = (k) => median(seen.map((e) => Math.max(0, ...e.sets.map((x) => x[k] || 0))).filter((v) => v > 0));
+  return { from, kg: mid.kg, reps: mid.reps, seconds: mid.seconds, meters: pick('distance_meters'), metric: pick('custom_metric'),
     sets: Math.round(median(seen.map((e) => e.sets.length))) };
 }
 
 // The sessions to plan: the ones chosen, or else the ones you rotated through before the break.
 export function usualSessions(ws, breakStart, chosen = null) {
   const known = ws.filter((w) => w.date <= breakStart);
-  const win = known.filter((w) => daysBetween(w.date, breakStart) <= RULES.lookbackDays);
-  const span = Math.max(7, daysBetween(win[0].date, breakStart) + 1);
+  const { ws: win, span } = trainingWindow(ws, breakStart);
   const perWeek = clamp(Math.round(win.length / (span / 7)), 1, 7);
   const sessions = chosen?.length ? chosen : groupSessions(ws, breakStart).sort((a, b) => b.count - a.count).slice(0, Math.min(4, perWeek))
     .sort((a, b) => a.workout.date - b.workout.date).map((g) => g.workout);
@@ -205,10 +235,10 @@ function prescribe(ex, n, share, setShare, unit) {
 }
 
 // The set that counts: the strongest one by estimated max, or the longest when there is no weight.
+const score = (s) => (s.kg > 0 && s.reps > 0 ? 1e6 + s.kg * (1 + Math.min(s.reps, RULES.maxReps) / 30) : (s.reps || 0) * 1e3 + (s.seconds || 0));
 export function topSet(sets) {
-  const score = (s) => (s.weight_kg > 0 && s.reps > 0 ? 1e6 + s.weight_kg * (1 + Math.min(s.reps, RULES.maxReps) / 30) : (s.reps || 0) * 1e3 + (s.duration_seconds || 0));
-  const s = sets.reduce((t, x) => (score(x) > score(t) ? x : t));
-  return { kg: s.weight_kg > 0 ? s.weight_kg : null, reps: s.reps || null, seconds: s.duration_seconds || null };
+  return sets.map((s) => ({ kg: s.weight_kg > 0 ? s.weight_kg : null, reps: s.reps || null, seconds: s.duration_seconds || null }))
+    .reduce((t, x) => (score(x) > score(t) ? x : t));
 }
 
 // What was lifted in each week since `from`: [{ exerciseId: set }]. A finished week with nothing in it is null.
@@ -222,55 +252,56 @@ export function liftedByWeek(ws, from, now) {
   return out.map((o, i) => (!Object.keys(o).length && i < out.length - 1 ? null : Object.fromEntries(Object.entries(o).map(([k, v]) => [k, topSet(v)]))));
 }
 
-// The share of your normal that a set was worth. More reps than asked count too.
-export function achieved(set, ex, asked = 0) {
+// The share of your normal that a set was worth, uncapped. More reps than asked count too.
+export function worth(set, ex) {
   const n = ex.normal, est = (kg, reps) => kg * (1 + Math.min(reps, Math.max(RULES.maxReps, n.reps)) / 30);
-  let share = null, met = false;
-  if (n.kg && n.reps && !isAssisted(ex.title)) {
-    if (set.kg > 0 && set.reps > 0) { share = est(set.kg, set.reps) / est(n.kg, n.reps); met = set.kg >= ex.kg - 0.05 && set.reps >= ex.reps; }
-  } else if (n.reps) { if (set.reps > 0) { share = set.reps / n.reps; met = set.reps >= ex.reps; } }
-  else if (n.seconds && set.seconds > 0) { share = set.seconds / n.seconds; met = set.seconds >= ex.seconds; }
-  if (share == null) return null;
-  return clamp(met ? Math.max(share, asked) : share, 0.4, 1); // plates round down, so doing what was asked counts as the full share
+  if (n.kg && n.reps && !isAssisted(ex.title)) return set.kg > 0 && set.reps > 0 ? est(set.kg, set.reps) / est(n.kg, n.reps) : null;
+  if (n.reps) return set.reps > 0 ? set.reps / n.reps : null;
+  return n.seconds && set.seconds > 0 ? set.seconds / n.seconds : null;
+}
+export function achieved(set, ex) {
+  const share = worth(set, ex), asked = Math.min(1, ex.share);
+  if (share == null || share > RULES.implausible) return asked; // can't be measured, or looks like a typo: it only counts as done
+  // Plates round down, so doing what was asked counts as the full share.
+  const met = (!ex.kg || isAssisted(ex.title) || set.kg >= ex.kg - 0.05) && (!ex.reps || set.reps >= ex.reps) && (ex.reps || !ex.seconds || set.seconds >= ex.seconds);
+  return clamp(met ? Math.max(share, asked) : share, 0.4, 1);
 }
 
-export function buildPlan(ws, { breakStart, returnDate, reason = 'life', unit = 'kg', feel = [], done = [], past = [], chosen = null }) {
+// Every lift has its own progress. After a logged week, a lift continues one step above what you did,
+// and a lift you didn't log waits where it was. `out` holds exercises left out of the plan.
+export function buildPlan(ws, { breakStart, returnDate, reason = 'life', unit = 'kg', feel = [], done = [], past = [], chosen = null, out = new Set() }) {
   const days = daysBetween(breakStart, returnDate);
   const pace = choosePace(days, reason, past);
   const { sessions, normal, perWeek } = usualSessions(ws, breakStart, chosen);
-  const last = pace.weeks - 1, weeks = [], lifts = new Map(); // lifts: own progress, once a lift has a result
+  const last = pace.weeks - 1, weeks = [];
   const shareAt = (stage) => pace.start + (1 - pace.start) * stage / last;
   const stageAt = (share) => Math.min(last, (share - pace.start) / (1 - pace.start) * last);
-  const full = (min) => stage >= min && [...lifts.values()].every((x) => x >= min);
-  let stage = 0;
+  const every = [...normal.keys()], used = every.filter((id) => !out.has(id)), counted = used.length ? used : every;
+  const lifts = new Map(every.map((id) => [id, 0]));
+  const full = (min) => counted.every((id) => lifts.get(id) >= min);
   for (let i = 0; i < 26; i++) {
-    const t = clamp(stage / last, 0, 1), sore = feel[i - 1] === 'pain', ease = sore ? 0.9 : 1, askedFull = full(last - 1e-9);
-    const share = shareAt(stage) * ease, setShare = Math.min(1, 0.6 + 0.8 * t);
-    const week = { index: i, date: addDays(returnDate, i * 7), share, sore, left: Math.round(4 - 2 * t),
+    const askedFull = full(last - 1e-9), mid = median(counted.map((id) => lifts.get(id))), t = clamp(mid / last, 0, 1);
+    const week = { index: i, date: addDays(returnDate, i * 7), share: Math.min(1, shareAt(mid)), left: Math.round(4 - 2 * t),
       days: Math.max(1, Math.min(perWeek, Math.ceil(perWeek * (0.67 + 0.66 * t)))),
       sessions: sessions.map((s) => ({ id: s.id, routineId: s.routineId, title: s.title, exercises: s.exercises.map((e) => {
-        const own = shareAt(lifts.get(e.id) ?? stage) * ease;
-        return { ...prescribe(e, normal.get(e.id), own, setShare, unit), share: own };
+        const stage = lifts.get(e.id), share = shareAt(stage);
+        return { ...prescribe(e, normal.get(e.id), share, Math.min(1, 0.6 + 0.8 * clamp(stage / last, 0, 1)), unit), share };
       }) })) };
     weeks.push(week);
-    if (done[i]) {
-      const got = new Map();
-      for (const e of week.sessions.flatMap((s) => s.exercises)) {
-        const x = done[i][e.id] && achieved(done[i][e.id], e, e.share);
-        if (x != null && x !== false) got.set(e.id, x);
-      }
-      if (got.size) {
-        week.did = median([...got.values()]); week.lifted = done[i];
-        for (const [id, x] of got) lifts.set(id, stageAt(x));
-        stage = stageAt(week.did);
-      }
+    const asked = new Map(week.sessions.flatMap((s) => s.exercises).map((e) => [e.id, e]));
+    const got = new Map(!done[i] ? [] : counted.filter((id) => done[i][id]).map((id) => [id, achieved(done[i][id], asked.get(id))]));
+    if (got.size) Object.assign(week, { did: median([...got.values()]), askedOfLogged: median([...got.keys()].map((id) => Math.min(1, asked.get(id).share))),
+      lifted: done[i], logged: got.size, total: counted.length });
+    for (const [id, x] of got) lifts.set(id, stageAt(x));
+    const bad = feel[i] === 'pain' || feel[i] === 'hard';
+    if (askedFull && !bad && (!got.size || got.size === counted.length) && full(stageAt(RULES.backAt))) break;
+    const step = { easy: 2, hard: 0, right: 1 }[feel[i]] ?? 1;
+    for (const id of every) {
+      const x = lifts.get(id), waits = done[i] === null || (got.size && !got.has(id));
+      // Pain: 10% lighter than the week that hurt, and the plan climbs from there.
+      if (feel[i] === 'pain') lifts.set(id, stageAt(Math.max(0.4, 0.9 * Math.min(shareAt(x), asked.get(id).share))));
+      else if (!waits) lifts.set(id, clamp(x + step, Math.min(0, x), last));
     }
-    if (askedFull && !sore && full(stageAt(RULES.backAt)) && feel[i] !== 'pain' && feel[i] !== 'hard') break;
-    // Next week is one step up from what you did. A week without training holds.
-    const step = { easy: 2, hard: 0, pain: -1, right: 1 }[feel[i]] ?? (done[i] === null ? 0 : 1);
-    const move = (x) => clamp(x + step, Math.min(0, x), last);
-    stage = move(stage);
-    for (const [id, x] of lifts) lifts.set(id, move(x));
   }
   return { days, pace, perWeek, weeks, returnDate };
 }
@@ -278,16 +309,14 @@ export function buildPlan(ws, { breakStart, returnDate, reason = 'life', unit = 
 // Replay: the plan uses only what was known before the break, then we look at what really happened.
 export function replay(ws, brk, opts) {
   const known = ws.filter((w) => w.date <= brk.start);
-  const plan = buildPlan(known, { ...opts, chosen: null, done: [], breakStart: brk.start, returnDate: brk.end, past: findBreaks(known, brk.start) });
-  const actual = new Map();
-  for (const w of ws) {
-    if (w.date < brk.end || daysBetween(brk.end, w.date) >= 7) continue;
-    for (const e of w.exercises) if (!actual.has(e.id)) {
-      const top = e.sets.reduce((t, x) => ((x.weight_kg || 0) > (t.weight_kg || 0) ? x : t));
-      actual.set(e.id, { kg: top.weight_kg, reps: top.reps, seconds: top.duration_seconds, meters: top.distance_meters });
-    }
-  }
-  return { plan, actual };
+  const plan = buildPlan(known, { ...opts, chosen: null, done: [], feel: [], breakStart: brk.start, returnDate: brk.end, past: findBreaks(known, brk.start) });
+  const first = liftedByWeek(ws.filter((w) => daysBetween(brk.end, w.date) < 7), brk.end, brk.end)[0] || {};
+  const actual = new Map(Object.entries(first));
+  const lifts = [...new Map(plan.weeks[0].sessions.flatMap((s) => s.exercises).map((e) => [e.id, e])).values()];
+  const pairs = lifts.filter((e) => actual.has(e.id) && e.kg && !isAssisted(e.title)).map((e) => ({ ex: e, did: actual.get(e.id), ratio: worth(actual.get(e.id), e) / worth({ kg: e.kg, reps: e.reps }, e) }))
+    .filter((x) => x.ratio > 0);
+  const ratio = pairs.length ? median(pairs.map((x) => x.ratio)) : null;
+  return { plan, actual, pairs, ratio };
 }
 
 export function toRoutine(session, week, excluded = new Set()) {

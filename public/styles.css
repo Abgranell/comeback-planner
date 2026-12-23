@@ -15,11 +15,12 @@ nav strong{font:700 24px "Barlow Condensed",sans-serif}
 .lead{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:24px 48px;align-items:end}
 #summary{font-size:18px}
 #setup{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-#setup label:first-child{grid-column:1/-1}
+#setup>label:first-child,#more{grid-column:1/-1}
+#more summary{cursor:pointer;min-height:44px;display:flex;align-items:center;text-decoration:underline;font-size:15px}#more div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 label{font-size:14px;font-weight:500}
 select,input{display:block;width:100%;height:44px;margin-top:3px;padding:0 10px;font:500 16px Barlow,sans-serif;color:#111a3a;background:#fff;border:0;border-radius:6px;color-scheme:light}
 button,.button{min-height:44px;padding:0 18px;font:600 16px Barlow,sans-serif;border:2px solid var(--ink);background:none;color:inherit;border-radius:6px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
-.hero .button,.hero button,.primary{background:var(--yellow);border-color:var(--yellow);color:#111a3a}
+.primary{background:var(--yellow);border-color:var(--yellow);color:#111a3a}
 button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:3px solid var(--yellow);outline-offset:2px;box-shadow:0 0 0 2px #111a3a}
 #barFigure{margin:22px 0 0}#bar svg{display:block;width:100%;height:auto;max-height:260px}
@@ -52,8 +53,6 @@ dialog{border:0;border-radius:8px;padding:22px;width:min(560px,calc(100vw - 24px
 @media(max-width:800px){.lead,.charts,.weekhead{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:480px){.weeks{grid-template-columns:repeat(4,minmax(0,1fr))}.weeks button{grid-template-rows:56px auto}table{font-size:14px}td,th{padding-right:8px}}
 .visually-hidden{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;padding:0}
-.filepick{font-size:16px;font-weight:600}#file:focus-visible~* .filepick{outline:3px solid #fff}
-#how{margin:-10px 0 20px}#how summary{cursor:pointer;padding:8px 0;text-decoration:underline}
 .pick{display:grid;grid-template-columns:24px minmax(0,1fr);gap:12px;align-items:start;padding:12px 0;border-top:1px solid var(--line);cursor:pointer}
 .pick input{width:22px;height:22px;margin:2px 0 0;accent-color:#1b45c4}.pick b,.pick small{display:block}.pick small{color:var(--soft);font-size:14px;font-weight:400}.pick b{font-size:16px;font-weight:600}
 dialog h3{margin:20px 0 8px}.stick{position:sticky;bottom:-22px;background:var(--bg);padding:12px 0;margin-top:8px}
@@ -63,3 +62,14 @@ dialog h3{margin:20px 0 8px}.stick{position:sticky;bottom:-22px;background:var(-
 dialog select,dialog input{border:1px solid #54608a}
 .logrow{padding:12px 0;border-top:1px solid var(--line)}.logrow small{display:block;color:var(--soft);font-size:14px}.logrow div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:6px}
 .stick p{margin:0}
+.loading #setup,.loading #barFigure,.loading main{display:none}
+.what{margin:-14px 0 18px;font-size:17px}.tag{display:inline-block;background:#111a3a;color:#fff;border-radius:4px;padding:2px 10px;margin:0 0 10px;font-size:14px;font-weight:500}
+progress{width:min(420px,100%);height:12px;accent-color:var(--yellow)}
+.hero button:not(.link),.hero .button:not(.primary){border-color:#fff}.link{border:0;padding:0 4px;text-decoration:underline;font-weight:500}
+#weekText{margin:0 0 14px}#sessions{margin-top:18px}
+#after{margin-top:36px;border-top:1px solid var(--line);padding-top:26px}#after fieldset{display:block;margin-top:18px}.chips{display:flex;gap:6px;flex-wrap:wrap}
+#whyTitle{margin-top:40px}.why{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin:16px 0}.why div{display:flex;flex-direction:column;justify-content:space-between;border-top:3px solid var(--line);padding-top:8px}.why div:last-child{border-color:var(--yellow)}.why dt{font-size:14px;color:var(--soft)}.why dd{margin:4px 0 0;font:700 40px/1 "Barlow Condensed",sans-serif}
+body:has(#file:focus-visible) .filepick{outline:3px solid var(--yellow);outline-offset:2px}.filepick{font-size:16px;font-weight:600}
+@media(max-width:800px){.hero{padding-block:12px 16px}nav{margin-bottom:14px}.what{margin:0 0 12px;font-size:15px}.lead{gap:12px}#summary{font-size:16px;margin:8px 0}#barFigure{margin-top:4px}#barCaption{font-size:15px;margin:0}main>section{padding-block:22px}}
+@media(max-width:480px){.weeks{grid-template-columns:repeat(auto-fit,minmax(58px,1fr));gap:4px;margin:12px 0}.weeks span{font-size:13px}#more div{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.why{gap:12px}.why dt{font-size:13px}.why dd{font-size:32px}}
+#dialogBody:focus{outline:0;box-shadow:none}

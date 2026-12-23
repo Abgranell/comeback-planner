@@ -57,3 +57,22 @@ test('routines are listed with only the needed fields', async (t) => {
   const d = await (await call('/api/routines?page=1', { headers: { Cookie: await cookie() } })).json();
   assert.match(calls[0].u, /routines\?page=1&pageSize=10/); assert.equal(d.routines[0].exercises[0].sets[0].rep_range.start, 5); assert.ok(!JSON.stringify(d).includes('private'));
 });
+test('a brief failure while renewing keeps the session; a refusal ends it', async (t) => {
+  let status = 503; mock(t, () => new Response('{}', { status }));
+  const go = async () => call('/api/workouts', { headers: { Cookie: await cookie(0) } });
+  let r = await go(); assert.equal(r.status, 503); assert.equal(r.headers.get('Set-Cookie'), null);
+  status = 400; r = await go(); assert.equal(r.status, 401); assert.match(r.headers.get('Set-Cookie'), /Max-Age=0/);
+});
+test('a renewed session survives a failed request, and network errors at sign-in go back to the page', async (t) => {
+  mock(t, (u) => { if (u.includes('token')) return Response.json({ access_token: 'n', refresh_token: 'r2', expires_in: 3600 }); throw new Error('down'); });
+  const r = await call('/api/workouts', { headers: { Cookie: await cookie(0) } });
+  assert.equal(r.status, 502); assert.match(r.headers.get('Set-Cookie'), /^session=/);
+});
+test('sign-in survives Hevy being down', async (t) => {
+  mock(t, () => { throw new Error('down'); });
+  assert.match((await call('/auth/callback?code=c&state=g', { headers: { Cookie: 'state=g' } })).headers.get('Location'), /error=exchange/);
+});
+test('passes on how long Hevy wants us to wait', async (t) => {
+  mock(t, () => new Response('{}', { status: 429, headers: { 'Retry-After': '7' } }));
+  const r = await call('/api/workouts', { headers: { Cookie: await cookie() } }); assert.equal(r.status, 429); assert.equal(r.headers.get('Retry-After'), '7');
+});

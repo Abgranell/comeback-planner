@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalise, findBreaks, status, buildPlan, replay, toRoutine, roundLoad, addDays, normaliseRoutines, liftedByWeek } from '../public/engine.js';
+import { normalise, findBreaks, status, buildPlan, replay, toRoutine, roundLoad, addDays, normaliseRoutines, liftedByWeek, guessUnit, trainingWindow } from '../public/engine.js';
 import { sampleWorkouts } from '../public/sample.js';
 const now = new Date(2026, 11, 22, 12);
 const ws = normalise(sampleWorkouts(now));
@@ -100,4 +100,38 @@ test('chosen routines replace the usual sessions, with targets from logs, older 
   const p = buildPlan(xs, { breakStart: xs.at(-1).date, returnDate: now, chosen: [r] }), [s] = p.weeks[0].sessions;
   assert.equal(p.weeks[0].sessions.length, 1); assert.equal(s.title, 'Mine');
   assert.deepEqual(s.exercises.map((e) => [e.normal.from, e.normal.kg, e.normal.reps]), [['recent', 100, 5], ['older', 60, 5], ['routine', 40, 8]]);
+});
+const D = 'Deadlift (Barbell)', ids = [...new Set(plan({}).weeks[0].sessions.flatMap((s) => s.exercises.map((e) => e.id)))];
+const kgOf = (p, i, id) => p.weeks[i].sessions.flatMap((s) => s.exercises).find((e) => e.id === id).kg;
+test('one small lift cannot move the others, and unlogged lifts wait', () => {
+  const curl = { 'Bicep Curl (Dumbbell)': { kg: 14, reps: 10 } }, p = plan({ done: [curl, curl] });
+  assert.equal(kgOf(p, 1, D), kgOf(p, 0, D)); assert.equal(kgOf(p, 2, D), kgOf(p, 0, D)); assert.ok(kgOf(p, 3, D) > kgOf(p, 0, D));
+  assert.equal(p.weeks[0].logged, 1); assert.equal(p.weeks[0].total, ids.length);
+});
+test('a typo far above normal does not raise the weight', () => {
+  const p = plan({ done: [{ [D]: { kg: 1400, reps: 5 } }] }), asked = plan({ done: [{ [D]: { kg: kgOf(plan({}), 0, D), reps: 5 } }] });
+  assert.equal(kgOf(p, 1, D), kgOf(asked, 1, D));
+});
+test('after pain the plan climbs one step from the lighter week', () => {
+  const p = plan({ feel: ['pain'] }), [a, b, c] = p.weeks.map((w) => w.share);
+  assert.ok(Math.abs(b - 0.9 * a) < 1e-9); assert.ok(c > b && c < a + 0.01);
+});
+test('a lift left out never holds the plan back', () => {
+  const rest = lift((e) => ({ kg: e.kg, reps: e.reps, seconds: e.seconds })); delete rest[D];
+  assert.equal(plan({ done: [rest], out: new Set([D]) }).weeks.length, plan({}).weeks.length); assert.ok(plan({ done: [rest] }).weeks.length > plan({}).weeks.length);
+});
+test('comebacks that never recovered are counted and never shorten the plan', () => {
+  const like = (backDays) => ({ days: 47, lifts: [1, 2], retained: 0.8, backDays }), base = plan({}).pace.weeks;
+  const p = plan({ past: [like(null), like(null), like(3)] }).pace;
+  assert.equal(p.backDays, null); assert.equal(p.recovered, 1); assert.ok(p.weeks >= base);
+});
+test('a run does not end a break, and recent time off does not hide usual sessions', () => {
+  const run = { id: 'run', title: 'Run', start_time: addDays(now, -20).toISOString(), exercises: [{ title: 'Running', exercise_template_id: 'run', sets: [{ type: 'normal', duration_seconds: 1700 }] }] };
+  const s = status(normalise([...block(130, 60, 100), run]), now); assert.equal(s.mode, 'away'); assert.ok(s.since >= 58);
+  const xs = normalise([...sampleWorkouts(now), w(2, 80)]), t = trainingWindow(xs, now); assert.ok(t.ws.length > 15);
+});
+test('normal is a set that was really done, and pounds are recognised', () => {
+  const xs = normalise([w(9, 100, 3), w(6, 80, 8), w(3, 90, 5)]), n = buildPlan(xs, { breakStart: xs.at(-1).date, returnDate: now }).weeks[0].sessions[0].exercises[0].normal;
+  assert.ok([[100, 3], [80, 8], [90, 5]].some(([k, r]) => k === n.kg && r === n.reps));
+  assert.equal(guessUnit(normalise([185, 190, 145].map((x, i) => w(i + 1, x * 0.45359237)))), 'lb'); assert.equal(guessUnit(xs), 'kg');
 });

@@ -8,7 +8,7 @@ const SPLIT = {
 export function sampleWorkouts(now = new Date()) {
   let seed = 11;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const breaks = [{ from: 392, to: 369, keep: 0.93, back: 14 }, { from: 246, to: 190, keep: 0.82, back: 33 }];
+  const breaks = [{ from: 392, to: 369, keep: 0.93, back: 14 }, { from: 246, to: 190, keep: 0.72, back: 52 }];
   const out = [], names = Object.keys(SPLIT);
   for (let ago = 545, k = 0; ago >= 47; ago--) {
     if (breaks.some((b) => ago < b.from && ago > b.to)) continue;
