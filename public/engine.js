@@ -31,7 +31,7 @@ export function normalise(raw) {
   return raw
     .filter((w) => w && w.start_time && !Number.isNaN(+new Date(w.start_time)))
     .map((w) => ({
-      id: w.id, title: w.title || 'Workout', date: new Date(w.start_time),
+      id: w.id, routineId: w.routine_id || null, title: w.title || 'Workout', date: new Date(w.start_time),
       exercises: (w.exercises || []).map((e) => ({
         id: e.exercise_template_id || e.title, title: e.title || 'Exercise',
         superset: e.superset_id ?? null, sets: (e.sets || []).filter(isWorking),
@@ -140,28 +140,48 @@ export function choosePace(days, reason, past, already = null) {
 
 const jaccard = (a, b) => { const n = [...a].filter((x) => b.has(x)).length; return n / (a.size + b.size - n); };
 
-// The sessions you actually rotated through, grouped by shared exercises (titles are often generic).
-export function usualSessions(ws, breakStart) {
-  const win = ws.filter((w) => w.date <= breakStart && daysBetween(w.date, breakStart) <= RULES.lookbackDays);
+// Logged workouts grouped by shared exercises (titles are often generic), newest first.
+export function groupSessions(ws, breakStart, days = RULES.lookbackDays) {
   const groups = [];
-  for (const w of [...win].reverse()) {
+  for (const w of ws.filter((x) => x.date <= breakStart && daysBetween(x.date, breakStart) <= days).reverse()) {
     const ids = new Set(w.exercises.map((e) => e.id));
     const g = groups.find((x) => jaccard(x.ids, ids) >= 0.5);
     if (g) g.count++; else groups.push({ ids, count: 1, workout: w });
   }
+  return groups;
+}
+export const sameSession = (a, b) => jaccard(new Set(a), new Set(b)) >= 0.5;
+
+export function normaliseRoutines(raw) {
+  return raw.map((r) => ({ id: r.id, title: r.title || 'Routine',
+    exercises: (r.exercises || []).map((e) => ({ id: e.exercise_template_id || e.title, title: e.title || 'Exercise', superset: e.superset_id ?? null,
+      sets: (e.sets || []).filter(isWorking).map((x) => ({ ...x, reps: x.reps ?? x.rep_range?.start ?? null })) })).filter((e) => e.sets.length) }))
+    .filter((r) => r.exercises.length);
+}
+
+// Your normal for one exercise: recent sessions first, then older ones, then the routine's own targets.
+function normalFor(ex, win, known) {
+  const find = (list) => list.flatMap((w) => w.exercises.filter((e) => e.id === ex.id)).slice(-6);
+  let from = 'recent', seen = find(win);
+  if (!seen.length) { from = 'older'; seen = find(known); }
+  if (!seen.length) { from = 'routine'; seen = [ex]; }
+  const tops = seen.map((e) => e.sets.reduce((t, x) => ((x.weight_kg || 0) > (t.weight_kg || 0) ? x : t)));
+  const pick = (k) => median(tops.map((t) => t[k]).filter((v) => v > 0));
+  return { from, kg: pick('weight_kg'), reps: Math.round(pick('reps') || 0) || null,
+    seconds: pick('duration_seconds'), meters: pick('distance_meters'), metric: pick('custom_metric'),
+    sets: Math.round(median(seen.map((e) => e.sets.length))) };
+}
+
+// The sessions to plan: the ones chosen, or else the ones you rotated through before the break.
+export function usualSessions(ws, breakStart, chosen = null) {
+  const known = ws.filter((w) => w.date <= breakStart);
+  const win = known.filter((w) => daysBetween(w.date, breakStart) <= RULES.lookbackDays);
   const span = Math.max(7, daysBetween(win[0].date, breakStart) + 1);
   const perWeek = clamp(Math.round(win.length / (span / 7)), 1, 7);
-  const sessions = groups.sort((a, b) => b.count - a.count).slice(0, Math.min(4, perWeek))
+  const sessions = chosen?.length ? chosen : groupSessions(ws, breakStart).sort((a, b) => b.count - a.count).slice(0, Math.min(4, perWeek))
     .sort((a, b) => a.workout.date - b.workout.date).map((g) => g.workout);
   const normal = new Map();
-  for (const s of sessions) for (const ex of s.exercises) if (!normal.has(ex.id)) {
-    const seen = win.flatMap((w) => w.exercises.filter((e) => e.id === ex.id)).slice(-6);
-    const tops = seen.map((e) => e.sets.reduce((t, x) => ((x.weight_kg || 0) > (t.weight_kg || 0) ? x : t)));
-    const pick = (k) => median(tops.map((t) => t[k]).filter((v) => v > 0));
-    normal.set(ex.id, { kg: pick('weight_kg'), reps: Math.round(pick('reps') || 0) || null,
-      seconds: pick('duration_seconds'), meters: pick('distance_meters'), metric: pick('custom_metric'),
-      sets: Math.round(median(seen.map((e) => e.sets.length))), seen: seen.length });
-  }
+  for (const s of sessions) for (const ex of s.exercises) if (!normal.has(ex.id)) normal.set(ex.id, normalFor(ex, win, known));
   return { sessions, normal, perWeek };
 }
 
@@ -187,10 +207,10 @@ function prescribe(ex, n, share, setShare, unit) {
   return out;
 }
 
-export function buildPlan(ws, { breakStart, returnDate, reason = 'life', unit = 'kg', feel = [], past = [], already = null }) {
+export function buildPlan(ws, { breakStart, returnDate, reason = 'life', unit = 'kg', feel = [], past = [], already = null, chosen = null }) {
   const days = daysBetween(breakStart, returnDate);
   const pace = choosePace(days, reason, past, already);
-  const { sessions, normal, perWeek } = usualSessions(ws, breakStart);
+  const { sessions, normal, perWeek } = usualSessions(ws, breakStart, chosen);
   const from = already ? already.from : returnDate, last = pace.weeks - 1, weeks = [];
   for (let i = 0, stage = 0; i < 26; i++) {
     const t = stage / last, sore = feel[i - 1] === 'pain';
@@ -198,7 +218,7 @@ export function buildPlan(ws, { breakStart, returnDate, reason = 'life', unit = 
     const setShare = Math.min(1, 0.6 + 0.8 * t);
     weeks.push({ index: i, date: addDays(from, i * 7), share, stage, sore, left: Math.round(4 - 2 * t),
       days: Math.max(1, Math.min(perWeek, Math.ceil(perWeek * (0.67 + 0.66 * t)))),
-      sessions: sessions.map((s) => ({ title: s.title, exercises: s.exercises.map((e) => prescribe(e, normal.get(e.id), share, setShare, unit)) })) });
+      sessions: sessions.map((s) => ({ id: s.id, routineId: s.routineId, title: s.title, exercises: s.exercises.map((e) => prescribe(e, normal.get(e.id), share, setShare, unit)) })) });
     if (stage >= last && !sore && feel[i] !== 'pain' && feel[i] !== 'hard') break;
     stage = clamp(stage + ({ easy: 2, hard: 0, pain: -1 }[feel[i]] ?? 1), 0, last);
   }
@@ -208,7 +228,7 @@ export function buildPlan(ws, { breakStart, returnDate, reason = 'life', unit = 
 // Replay: the plan uses only what was known before the break, then we look at what really happened.
 export function replay(ws, brk, opts) {
   const known = ws.filter((w) => w.date <= brk.start);
-  const plan = buildPlan(known, { ...opts, breakStart: brk.start, returnDate: brk.end, past: findBreaks(known, brk.start) });
+  const plan = buildPlan(known, { ...opts, chosen: null, breakStart: brk.start, returnDate: brk.end, past: findBreaks(known, brk.start) });
   const actual = new Map();
   for (const w of ws) {
     if (w.date < brk.end || daysBetween(brk.end, w.date) >= 7) continue;

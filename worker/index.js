@@ -47,11 +47,11 @@ async function sessionCookie(env, url, tokens) {
 }
 
 // Only the fields the planner uses leave this server: no notes, descriptions or photos.
-export const slim = (w) => ({ id: w.id, title: w.title, start_time: w.start_time,
+export const slim = (w) => ({ id: w.id, title: w.title, start_time: w.start_time, routine_id: w.routine_id ?? null,
   exercises: (w.exercises || []).map((e) => ({ title: e.title, exercise_template_id: e.exercise_template_id,
     superset_id: e.superset_id ?? e.supersets_id ?? null,
-    sets: (e.sets || []).map(({ type, weight_kg, reps, distance_meters, duration_seconds, custom_metric }) =>
-      ({ type, weight_kg, reps, distance_meters, duration_seconds, custom_metric })) })) });
+    sets: (e.sets || []).map(({ type, weight_kg, reps, rep_range, distance_meters, duration_seconds, custom_metric }) =>
+      ({ type, weight_kg, reps, rep_range, distance_meters, duration_seconds, custom_metric })) })) });
 
 const num = (v, max) => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max);
 export function cleanRoutine(r) {
@@ -113,9 +113,10 @@ async function handle(req, env) {
 
   let target, init = { method: 'GET' };
   const page = Number(url.searchParams.get('page') || 1);
-  if (pathname === '/api/workouts' && req.method === 'GET') {
+  const list = pathname === '/api/workouts' ? 'workouts' : 'routines';
+  if (req.method === 'GET' && pathname === `/api/${list}`) {
     if (!Number.isInteger(page) || page < 1 || page > 1000) return fail(400, 'Bad page.');
-    target = `${API}/workouts?page=${page}&pageSize=10`;
+    target = `${API}/${list}?page=${page}&pageSize=10`;
   } else {
     const id = pathname.match(/^\/api\/routines(?:\/([\w-]{1,64}))?$/);
     if (!id || req.method !== (id[1] ? 'PUT' : 'POST')) return fail(404, 'Not found.');
@@ -136,8 +137,8 @@ async function handle(req, env) {
   if (!res.ok) return json({ error: MESSAGES[res.status] || `Hevy returned an error (${res.status}). ${init.body ? 'Check your routines in Hevy before trying again.' : 'Try again later.'}` }, res.status >= 400 ? res.status : 502, headers);
   const data = await res.json().catch(() => null);
   if (init.body) { const r = Array.isArray(data?.routine) ? data.routine[0] : data?.routine; return json({ id: r?.id || null }, 200, headers); }
-  if (!Array.isArray(data?.workouts)) return json({ error: 'Hevy sent something unexpected. Try again later.' }, 502, headers);
-  return json({ page_count: data.page_count || 1, workouts: data.workouts.map(slim) }, 200, headers);
+  if (!Array.isArray(data?.[list])) return json({ error: 'Hevy sent something unexpected. Try again later.' }, 502, headers);
+  return json({ page_count: data.page_count || 1, [list]: data[list].map(slim) }, 200, headers);
 }
 
 export default {

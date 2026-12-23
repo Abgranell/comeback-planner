@@ -1,4 +1,4 @@
-import { normalise, status, findBreaks, buildPlan, replay, toRoutine, daysBetween, addDays, BARBELL } from './engine.js';
+import { normalise, status, findBreaks, buildPlan, replay, toRoutine, daysBetween, addDays, BARBELL, groupSessions, sameSession, normaliseRoutines } from './engine.js';
 import { sampleWorkouts } from './sample.js';
 import { workoutsFromCsv } from './csv.js';
 
@@ -10,7 +10,7 @@ const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(`comeback:${k}`)); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(`comeback:${k}`, JSON.stringify(v)); } catch {} },
 };
-const S = { ws: [], sample: true, week: 0, feel: [], out: new Set(), view: null, ready: false, capped: false };
+const S = { ws: [], sample: true, week: 0, feel: [], out: new Set(), view: null, ready: false, capped: false, routines: [], routineError: '', picks: null };
 
 const fmtDate = (d, year) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(year && { year: 'numeric' }) });
 const isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -39,6 +39,46 @@ async function fetchWorkouts() {
   return [...new Map(all.map((w) => [w.id, w])).values()];
 }
 
+// Saved routines are optional: without them, the picker still offers logged workouts.
+async function fetchRoutines() {
+  try {
+    const all = [];
+    for (let p = 1, n = 1; p <= Math.min(n, 20); p++) { const r = await api(`routines?page=${p}`); n = r.page_count; all.push(...r.routines); }
+    const ours = new Set(Object.values(store.get('routines') || {}));
+    S.routines = normaliseRoutines(all).filter((r) => !ours.has(r.id) && !/^Comeback week \d/.test(r.title));
+  } catch (e) { S.routines = []; S.routineError = e.message; }
+}
+
+// What can go in the plan: saved routines, then logged workouts that don't come from one of them.
+function choices(breakStart) {
+  const saved = S.routines.map((r) => ({ key: `r:${r.id}`, ids: r.exercises.map((e) => e.id), title: r.title, exercises: r.exercises, saved: true }));
+  const known = new Set(S.routines.map((r) => r.id));
+  const logged = groupSessions(S.ws, breakStart, 365).filter((g) => !known.has(g.workout.routineId)).slice(0, 15)
+    .map((g) => ({ key: `w:${g.workout.id}`, ids: [...g.ids], title: g.workout.title, exercises: g.workout.exercises, count: g.count, last: g.workout.date }));
+  return [...saved, ...logged];
+}
+// Logged workouts are matched by their exercises, so a pick survives logging the session again.
+function chosenSessions(breakStart) {
+  if (!S.picks?.length) return null;
+  const all = choices(breakStart), out = [];
+  for (const p of S.picks) { const c = all.find((x) => x.key === p.key) || (p.key[0] === 'w' && all.find((x) => !x.saved && sameSession(x.ids, p.ids))); if (c && !out.includes(c)) out.push(c); }
+  return out.length ? out : null;
+}
+
+function pickRoutines() {
+  const { start, plan } = S.view, all = choices(start), current = chosenSessions(start);
+  const on = new Set(current ? current.map((c) => c.key) : plan.weeks[0].sessions.map((s) => all.find((c) => c.key === `w:${s.id}` || c.key === `r:${s.routineId}`)?.key));
+  const row = (c) => `<label class="pick"><input type="checkbox" value="${esc(c.key)}"${on.has(c.key) ? ' checked' : ''}><span><b>${esc(c.title)}</b><small>${esc(c.exercises.map((e) => e.title).join(', '))}</small>${c.saved ? '' : `<small>Logged ${many(c.count, 'time')}, last on ${fmtDate(c.last, 1)}</small>`}</span></label>`;
+  const saved = all.filter((c) => c.saved), logged = all.filter((c) => !c.saved);
+  openDialog(`<h2>Choose your routines</h2><p>The plan will use only the ones you tick.</p>${S.routineError ? `<p>Your saved routines couldn't be loaded. ${esc(S.routineError)}</p>` : ''}${saved.length ? `<h3>Saved in Hevy</h3>${saved.map(row).join('')}` : ''}${logged.length ? `<h3>${saved.length ? 'Other workouts you logged' : 'Workouts you logged'}</h3>${logged.map(row).join('')}` : ''}<p id="pickState" role="status"></p><div class="actions stick"><button id="usePicks" class="primary">Use these</button><button id="autoPicks">Choose for me</button><button data-close>Cancel</button></div>`);
+  const boxes = [...$('dialogBody').querySelectorAll('.pick input')];
+  const count = () => { const n = boxes.filter((b) => b.checked).length; $('usePicks').disabled = !n; $('pickState').textContent = n ? `${n} selected.${n > 4 ? ' A free Hevy account may not have room to save more than four routines.' : ''}` : 'Tick at least one.'; };
+  boxes.forEach((b) => { b.onchange = count; }); count();
+  const apply = (picks) => { S.picks = picks; store.set(`picks:${S.source}`, picks); $('dialog').close(); compute(); };
+  $('usePicks').onclick = () => apply(all.filter((c) => boxes.some((b) => b.checked && b.value === c.key)).map(({ key, ids }) => ({ key, ids })));
+  $('autoPicks').onclick = () => apply(null);
+}
+
 function account(connected) {
   const file = S.source === 'file', pick = '<label class="button filepick" for="file">Load my Hevy export</label>';
   $('account').innerHTML = connected ? '<button id="logout">Disconnect Hevy</button>'
@@ -62,7 +102,7 @@ async function loadFile(file) {
 }
 
 function useWorkouts(raw, source) {
-  S.ws = normalise(raw); S.source = source; S.sample = source === 'sample'; S.now = new Date(); S.status = status(S.ws, S.now);
+  S.ws = normalise(raw); S.source = source; S.sample = source === 'sample'; S.picks = store.get(`picks:${source}`); S.now = new Date(); S.status = status(S.ws, S.now);
   const { mode, breaks = [], since } = S.status;
   if (mode === 'empty') return;
   $('scenario').innerHTML = [
@@ -82,8 +122,10 @@ const save = () => store.set(saveKey(), { feel: S.feel, out: [...S.out] });
 function compute() {
   const sc = $('scenario').value, { ws, now } = S, breaks = S.status.breaks || [], last = ws[ws.length - 1].date;
   const opts = { reason: $('reason').value, unit: $('unit').value, feel: S.feel };
+  const began = sc === 'returning' ? S.status.current.start : last;
+  opts.chosen = chosenSessions(began);
   $('awayBox').hidden = sc !== 'future'; $('returnBox').hidden = sc !== 'now';
-  const v = { kind: sc[0] === 'r' && sc !== 'returning' ? 'replay' : sc, past: breaks };
+  const v = { kind: sc[0] === 'r' && sc !== 'returning' ? 'replay' : sc, past: breaks, start: began };
   if (v.kind === 'replay') {
     v.brk = breaks[+sc.slice(1)]; Object.assign(v, replay(ws, v.brk, opts)); v.past = findBreaks(ws.filter((w) => w.date <= v.brk.start), v.brk.start);
   } else if (sc === 'returning') {
@@ -121,7 +163,7 @@ function render() {
 function renderWeek() {
   const { plan, actual, kind } = S.view, w = plan.weeks[S.week];
   $('weekText').innerHTML = `<b>From ${esc(fmtDate(w.date))}: train ${many(w.days, 'day')}</b>, and stop each set with about ${many(w.left, 'rep')} left.${w.days < w.sessions.length ? ' Rotate through the sessions below.' : ''}`;
-  $('feel').hidden = kind === 'replay';
+  $('feel').hidden = $('choose').hidden = kind === 'replay';
   $('feel').querySelectorAll('button').forEach((b) => b.remove());
   for (const [k, label] of Object.entries(FEEL)) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.setAttribute('aria-pressed', S.feel[S.week] === k);
@@ -130,7 +172,7 @@ function renderWeek() {
   }
   $('sessions').innerHTML = w.sessions.map((s) => `<article><h3>${esc(s.title)}</h3>${s.exercises.map((e) => {
     const did = kind === 'replay' && S.week === 0 && actual.get(e.id), off = S.out.has(e.id);
-    return `<div class="lift${off ? ' out' : ''}"><b>${esc(e.title)}</b><span class="do">${e.sets} × ${esc(e.kg && e.reps ? `${e.reps} at ${load(e.kg)}` : dose(e))}</span><small>Normal: ${e.normal.sets} × ${esc(e.normal.kg && e.normal.reps ? `${e.normal.reps} at ${load(e.normal.kg)}` : dose(e.normal))}</small>${kind === 'replay' ? '' : `<button data-x="${esc(e.id)}">${off ? 'Put back' : 'Leave out'}</button>`}${did ? `<span class="did">You really did: ${esc(dose(did))}</span>` : ''}</div>`;
+    return `<div class="lift${off ? ' out' : ''}"><b>${esc(e.title)}</b><span class="do">${e.sets} × ${esc(e.kg && e.reps ? `${e.reps} at ${load(e.kg)}` : dose(e))}</span><small>${{ older: 'Last logged', routine: 'In your routine' }[e.normal.from] || 'Normal'}: ${e.normal.sets} × ${esc(e.normal.kg && e.normal.reps ? `${e.normal.reps} at ${load(e.normal.kg)}` : dose(e.normal))}</small>${kind === 'replay' ? '' : `<button data-x="${esc(e.id)}">${off ? 'Put back' : 'Leave out'}</button>`}${did ? `<span class="did">You really did: ${esc(dose(did))}</span>` : ''}</div>`;
   }).join('')}</article>`).join('');
   $('sessions').querySelectorAll('[data-x]').forEach((b) => { b.onclick = () => { const id = b.dataset.x; S.out.has(id) ? S.out.delete(id) : S.out.add(id); save(); renderWeek(); }; });
   $('send').hidden = kind === 'replay';
@@ -241,7 +283,7 @@ for (const id of ['away', 'returnDate', 'reason', 'unit']) $(id).addEventListene
 $('scenario').addEventListener('change', restore);
 $('setup').addEventListener('submit', (e) => e.preventDefault());
 $('file').onchange = () => { const f = $('file').files[0]; $('file').value = ''; if (f) loadFile(f); };
-$('send').onclick = sendWeek; $('share').onclick = shareCard;
+$('choose').onclick = pickRoutines; $('send').onclick = sendWeek; $('share').onclick = shareCard;
 let sized = innerWidth; addEventListener('resize', () => { if (S.view && innerWidth !== sized) { sized = innerWidth; renderHistory(); } });
 
 const ERRORS = { setup: 'Hevy sign-in is not set up on this site yet.', state: 'That sign-in took too long or was opened in another tab. Please try again.', declined: 'Hevy was not connected. You can keep looking at the sample.', exchange: 'Hevy did not complete the sign-in. Please try again.' };
@@ -252,7 +294,7 @@ async function boot() {
   let connected = false;
   if (!preview) try { const s = await api('session'); S.ready = s.ready; connected = s.connected; } catch {}
   if (connected) try {
-    const raw = await fetchWorkouts();
+    const raw = await fetchWorkouts(); await fetchRoutines();
     if (normalise(raw).length) { account(true); useWorkouts(raw, 'hevy'); return; }
     account(true); notice('Hevy is connected, but there are no logged workouts yet. Here is a made-up lifter to look around with.'); useWorkouts(sampleWorkouts(), 'sample'); return;
   } catch (e) { notice(`${e.message} Showing a made-up lifter for now.`); connected = e.status !== 401; }

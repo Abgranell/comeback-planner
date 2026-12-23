@@ -52,3 +52,8 @@ test('works without a separate session secret', async () => {
   const r = await worker.fetch(new Request(O + '/api/session', { headers: { Cookie: `session=${v}` } }), e);
   assert.deepEqual(await r.json(), { ready: true, connected: true });
 });
+test('routines are listed with only the needed fields', async (t) => {
+  const calls = mock(t, () => Response.json({ page_count: 1, routines: [{ id: 'r', title: 'Legs', notes: 'private', exercises: [{ title: 'Squat', exercise_template_id: 'a', sets: [{ type: 'normal', rep_range: { start: 5, end: 8 } }] }] }] }));
+  const d = await (await call('/api/routines?page=1', { headers: { Cookie: await cookie() } })).json();
+  assert.match(calls[0].u, /routines\?page=1&pageSize=10/); assert.equal(d.routines[0].exercises[0].sets[0].rep_range.start, 5); assert.ok(!JSON.stringify(d).includes('private'));
+});

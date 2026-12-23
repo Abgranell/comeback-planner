@@ -8,6 +8,7 @@ Been away from the gym? Comeback Planner reads your Hevy history, looks at how y
 
 - **Finds your breaks** and shows how strong your first sessions back were, and how long your lifts took to recover.
 - **Plans the return** from your own sessions and normal weights, with fewer sets and lighter loads at first.
+- **Uses the routines you pick,** from your saved Hevy routines or workouts you have logged. By default it uses the sessions you did most before the break.
 - **Adjusts to you.** Say a week felt easy, too hard or that something hurt, and the later weeks change.
 - **Replays an old break.** The plan is built only from what was known before it, next to what you really lifted.
 - **Saves a week to Hevy** as routines, after showing you each one. Later weeks update the same routines.
@@ -22,7 +23,7 @@ There is a made-up lifter to explore without connecting an account.
 | Step | Rule |
 | --- | --- |
 | Break | A gap of at least 14 days, or three times your usual gap if that is longer |
-| Your normal | Median top set over up to six sessions in the 56 days before the break |
+| Your normal | Median top set over up to six sessions in the 56 days before the break, else older sessions, else the routine's own targets |
 | Strength | Estimated one-rep max (Epley), sets of 12 reps or fewer, no warm-ups or drop sets |
 | Back to old strength | First session at 97% of the median of your three best sessions before the break |
 | Starting weight | A cautious rule of thumb by days off, blended with your own similar breaks |

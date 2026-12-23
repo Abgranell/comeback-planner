@@ -54,3 +54,7 @@ dialog{border:0;border-radius:8px;padding:22px;width:min(560px,calc(100vw - 24px
 .visually-hidden{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;padding:0}
 .filepick{font-size:16px;font-weight:600}#file:focus-visible~* .filepick{outline:3px solid #fff}
 #how{margin:-10px 0 20px}#how summary{cursor:pointer;padding:8px 0;text-decoration:underline}
+#choose{margin-bottom:22px}
+.pick{display:grid;grid-template-columns:24px minmax(0,1fr);gap:12px;align-items:start;padding:12px 0;border-top:1px solid var(--line);cursor:pointer}
+.pick input{width:22px;height:22px;margin:2px 0 0;accent-color:#1b45c4}.pick b,.pick small{display:block}.pick small{color:var(--soft);font-size:14px;font-weight:400}.pick b{font-size:16px;font-weight:600}
+dialog h3{margin:20px 0 8px}.stick{position:sticky;bottom:-22px;background:var(--bg);padding:12px 0;margin-top:8px}

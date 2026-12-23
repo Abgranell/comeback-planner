@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalise, findBreaks, status, buildPlan, replay, toRoutine, roundLoad, addDays } from '../public/engine.js';
+import { normalise, findBreaks, status, buildPlan, replay, toRoutine, roundLoad, addDays, normaliseRoutines } from '../public/engine.js';
 import { sampleWorkouts } from '../public/sample.js';
 const now = new Date(2026, 11, 22, 12);
 const ws = normalise(sampleWorkouts(now));
@@ -64,4 +64,11 @@ test('loads round down to real plates', () => {
   assert.equal(roundLoad(63.9, 80, 'Bench Press (Barbell)', 'kg'), 62.5);
   assert.equal(roundLoad(15, 80, 'Bench Press (Barbell)', 'kg'), 20);
   assert.equal(roundLoad(13, 16, 'Curl (Dumbbell)', 'kg'), 12);
+});
+test('chosen routines replace the usual sessions, with targets from logs, older logs, then the routine', () => {
+  const xs = normalise([w(300, 60, 5, 'Row (Barbell)'), ...block(130, 50, 100)].map((x, i) => (i ? x : { ...x, exercises: [{ ...x.exercises[0], exercise_template_id: 'old' }] })));
+  const [r] = normaliseRoutines([{ id: 'r1', title: 'Mine', exercises: ['a', 'old', 'new'].map((id) => ({ title: id, exercise_template_id: id, sets: [{ type: 'warmup', weight_kg: 5, reps: 5 }, { type: 'normal', weight_kg: 40, reps: null, rep_range: { start: 8, end: 12 } }] })) }]);
+  const p = buildPlan(xs, { breakStart: xs.at(-1).date, returnDate: now, chosen: [r] }), [s] = p.weeks[0].sessions;
+  assert.equal(p.weeks[0].sessions.length, 1); assert.equal(s.title, 'Mine');
+  assert.deepEqual(s.exercises.map((e) => [e.normal.from, e.normal.kg, e.normal.reps]), [['recent', 100, 5], ['older', 60, 5], ['routine', 40, 8]]);
 });
