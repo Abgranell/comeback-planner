@@ -10,6 +10,8 @@ const PAGES = 60, FEEL = { easy: 'Easy', right: 'About right', hard: 'Too hard',
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(`comeback:${k}`)); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(`comeback:${k}`, JSON.stringify(v)); } catch {} },
+  // Everything that came from the Hevy connection. An export the person loaded themselves is left alone.
+  forgetHevy() { try { for (const k of Object.keys(localStorage)) if (/^comeback:(plan:hevy:|picks:hevy$|routines$)/.test(k)) localStorage.removeItem(k); } catch {} },
 };
 const S = { ws: [], sample: true, week: 0, feel: [], out: new Set(), view: null, ready: false, capped: false, routines: [], routineError: '', picks: null, edits: [], auto: [], raw: [], pages: new Map(), ours: new Map(), hevyIds: null, connected: false, mine: null, saving: false };
 
@@ -98,11 +100,29 @@ function pickRoutines() {
   $('autoPicks').onclick = () => apply(null);
 }
 
+// Hevy's terms ask us to say what we read, why and who receives it before the person connects.
+function askConnect() {
+  openDialog(`<h2>Connect your Hevy account</h2><p>Comeback Planner will ask Hevy for two permissions:</p>
+    <ul><li><b>Read your workouts,</b> to find your past breaks and build your plan.</li><li><b>Read and change your routines,</b> to plan with the ones you use and save your comeback weeks. Nothing is saved until you confirm it.</li></ul>
+    <p>Your training passes through our server, hosted by Cloudflare, to this browser. We keep no copy on the server. You can disconnect at any time.</p>
+    <p class="small">For Hevy users aged 16 or over. Not made by or affiliated with Hevy. <a href="privacy.html" style="color:inherit">Privacy policy</a></p>
+    <div class="actions"><a class="button primary" href="/auth/login">Continue to Hevy</a><button data-close>Cancel</button></div>`);
+}
+function askDisconnect() {
+  openDialog(`<h2>Disconnect Hevy?</h2><p>This removes your Hevy connection from this browser, along with what you entered for your plan: weights, choices and how each week felt. Routines you saved stay in your Hevy account.</p>
+    <p id="outState" role="status"></p><div class="actions"><button id="confirmOut" class="primary">Disconnect</button><button data-close>Cancel</button></div>`);
+  $('confirmOut').onclick = async () => {
+    $('confirmOut').disabled = true;
+    try { await api('logout', 'POST'); store.forgetHevy(); location.reload(); } catch (e) { $('outState').textContent = e.message; $('confirmOut').disabled = false; }
+  };
+}
 function account() {
   const file = S.source === 'file', example = S.sample && S.mine;
   $('account').innerHTML = `${!S.connected && S.ready ? '<a class="button primary" href="/auth/login">Connect Hevy</a>' : ''}${example ? '<button id="back">Back to my training</button>' : ''}${file ? '<button id="forget" class="link">Remove my data</button>' : ''}${S.connected ? '<button id="logout" class="link">Disconnect</button>' : ''}`;
   $('example').hidden = !S.sample; $('dataSection').hidden = S.connected;
-  if (S.connected) $('logout').onclick = async () => { try { await api('logout', 'POST'); location.reload(); } catch (e) { notice(e.message); } };
+  const connect = $('account').querySelector('[href="/auth/login"]');
+  if (connect) connect.onclick = (e) => { e.preventDefault(); askConnect(); };
+  if (S.connected) $('logout').onclick = askDisconnect;
   if (example) $('back').onclick = () => { const m = S.mine; S.mine = null; notice(''); if (m.raw) useWorkouts(m.raw, m.source); else boot(); };
   if (file) $('forget').onclick = () => { store.set('export', null); notice('Your workouts were removed from this browser.'); useWorkouts(sampleWorkouts(), 'sample'); };
 }
