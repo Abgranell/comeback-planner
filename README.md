@@ -66,6 +66,8 @@ The screenshots use made-up training data.
 
 ## Privacy
 
+Full policy: https://comeback-planner.abgvilatzara.workers.dev/privacy
+
 - There is no database. Workouts pass through the server to your browser and are not kept there.
 - Hevy tokens are held in an encrypted, HttpOnly cookie on your device. The client secret never reaches the browser.
 - From connected accounts, notes, descriptions and photos are dropped before data reaches the page.
