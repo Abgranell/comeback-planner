@@ -13,6 +13,8 @@ Been away from the gym? Comeback Planner reads your Hevy history, looks at how y
 - **Saves a week to Hevy** as routines, after showing you each one. Later weeks update the same routines.
 - **Works if you are not on a break:** plan one you are about to take, or replay an old one.
 
+You can also load Hevy's workout export (CSV). It is read in the browser and never uploaded.
+
 There is a made-up lifter to explore without connecting an account.
 
 ## How the numbers work
@@ -30,7 +32,7 @@ Lifts that never recovered in the log count as not recovered. The rule of thumb 
 
 ## Privacy
 
-There is no database. Workouts go through the server to your browser and are not kept. Hevy tokens are held in an encrypted, HttpOnly cookie on your device. Notes, descriptions and photos are dropped before data reaches the page. Nothing is used to train AI.
+There is no database. Workouts go through the server to your browser and are not kept. Hevy tokens are held in an encrypted, HttpOnly cookie on your device. An export file you load is kept in that browser until you remove it. From connected accounts, notes, descriptions and photos are dropped before data reaches the page. Nothing is used to train AI.
 
 ## Run it
 

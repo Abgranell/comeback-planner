@@ -24,7 +24,7 @@ export const daysBetween = (a, b) => Math.round((midnight(b) - midnight(a)) / DA
 export const addDays = (d, n) => { const x = midnight(d); x.setDate(x.getDate() + n); return x; };
 
 const isWorking = (s) => s.type !== 'warmup' && s.type !== 'dropset';
-const isAssisted = (title) => /assist/i.test(title || '');
+const isAssisted = (title) => /assist|asistid/i.test(title || '');
 export const e1rm = (kg, reps) => (reps === 1 ? kg : kg * (1 + reps / 30)); // Epley
 
 export function normalise(raw) {
@@ -166,8 +166,10 @@ export function usualSessions(ws, breakStart) {
 }
 
 const LB = 0.45359237;
+export const BARBELL = /barbell|\(barra\)|langhantel|\(barre\)|bilanciere/i;
+const DUMBBELL = /dumbbell|mancuerna|kurzhantel|halt[èe]re|manubri|\(halter/i;
 export function roundLoad(kg, normalKg, title, unit) {
-  const dumbbell = /dumbbell/i.test(title), bar = /barbell/i.test(title);
+  const dumbbell = DUMBBELL.test(title), bar = BARBELL.test(title);
   const step = unit === 'lb' ? 5 * LB : dumbbell ? 2 : 2.5;
   const floor = bar ? (unit === 'lb' ? 45 * LB : 20) : step;
   return Math.min(normalKg, Math.max(floor, Math.floor(kg / step + 1e-6) * step));

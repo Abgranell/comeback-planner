@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Comeback Planner</title>
-<meta name="claude:search" content="A gym comeback planner for people returning after a break. It shows a training timeline with past breaks, how quickly lifts came back before, and a week-by-week return plan with a loaded barbell picture. You set the reason, dates and how each week felt. Blue first screen, competition plate colours.">
+<meta name="claude:search" content="A gym comeback planner for people returning after a break. It shows a training timeline with past breaks, how quickly lifts came back before, and a week-by-week return plan with a loaded barbell picture. You can load a Hevy CSV export, and set the reason, dates and how each week felt. Blue first screen, competition plate colours.">
 <meta name="description" content="Been away from the gym? Get a way back based on how you came back last time.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
@@ -14,6 +14,8 @@
 <header class="hero">
   <nav><strong>Comeback Planner</strong><span id="account"></span></nav>
   <p id="notice" role="status" hidden></p>
+  <input id="file" type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" class="visually-hidden" aria-label="Load my Hevy export">
+  <details id="how"><summary>How to get your Hevy export</summary><p>In the Hevy app, open Profile, then Settings, Export &amp; Import Data, Export Data, and Export Workouts. Save the file, then choose it here. It is read in your browser and not uploaded.</p></details>
   <div class="lead">
     <div><h1 id="headline">Loading your training</h1><p id="summary"></p></div>
     <form id="setup" aria-label="Your break">
@@ -54,7 +56,7 @@
       <li>If you have few past breaks, the plan leans on a cautious rule of thumb. That rule is our judgement, not a study result.</li>
       <li>It is not medical advice. After an injury or serious illness, get clearance from a professional first, and stop if something hurts.</li>
     </ul>
-    <p class="small">Your workouts are read when you open the page and are not stored on a server. Not made by or affiliated with Hevy.</p>
+    <p class="small">Your workouts are not stored on a server. An export file you load stays in this browser until you remove it. Not made by or affiliated with Hevy.</p>
   </section>
 </main>
 <dialog id="dialog"><div id="dialogBody"></div></dialog>

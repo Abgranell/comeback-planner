@@ -1,5 +1,6 @@
-import { normalise, status, findBreaks, buildPlan, replay, toRoutine, daysBetween, addDays } from './engine.js';
+import { normalise, status, findBreaks, buildPlan, replay, toRoutine, daysBetween, addDays, BARBELL } from './engine.js';
 import { sampleWorkouts } from './sample.js';
+import { workoutsFromCsv } from './csv.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -39,13 +40,29 @@ async function fetchWorkouts() {
 }
 
 function account(connected) {
+  const file = S.source === 'file', pick = '<label class="button filepick" for="file">Load my Hevy export</label>';
   $('account').innerHTML = connected ? '<button id="logout">Disconnect Hevy</button>'
-    : `<span>Showing a made-up lifter</span>${S.ready ? '<a class="button" href="/auth/login">Connect Hevy</a>' : ''}`;
+    : `<span>${file ? 'Showing your export' : 'Showing a made-up lifter'}</span>${S.ready ? '<a class="button" href="/auth/login">Connect Hevy</a>' : ''}${file ? '<button id="forget">Remove my data</button>' : ''}${pick}`;
+  $('how').hidden = connected || file;
   if (connected) $('logout').onclick = async () => { try { await api('logout', 'POST'); location.reload(); } catch (e) { notice(e.message); } };
+  if (file && !connected) $('forget').onclick = () => { store.set('export', null); notice('Your workouts were removed from this browser.'); useWorkouts(sampleWorkouts(), 'sample'); account(false); };
 }
 
-function useWorkouts(raw, sample) {
-  S.ws = normalise(raw); S.sample = sample; S.now = new Date(); S.status = status(S.ws, S.now);
+// The export is read in the browser and never uploaded.
+async function loadFile(file) {
+  try {
+    const { workouts, skipped, lb } = workoutsFromCsv(await file.text());
+    if (!normalise(workouts).length) throw new Error('This file has no completed sets in it.');
+    if (lb) { $('unit').value = 'lb'; store.set('unit', 'lb'); }
+    store.set('export', workouts);
+    useWorkouts(workouts, 'file'); account(false);
+    notice(`Loaded ${many(workouts.length, 'workout')}.${skipped ? ` ${many(skipped, 'row')} could not be read and were left out.` : ''} They stay in this browser.`);
+    scrollTo(0, 0);
+  } catch (e) { notice(e.message); }
+}
+
+function useWorkouts(raw, source) {
+  S.ws = normalise(raw); S.source = source; S.sample = source === 'sample'; S.now = new Date(); S.status = status(S.ws, S.now);
   const { mode, breaks = [], since } = S.status;
   if (mode === 'empty') return;
   $('scenario').innerHTML = [
@@ -117,17 +134,17 @@ function renderWeek() {
   }).join('')}</article>`).join('');
   $('sessions').querySelectorAll('[data-x]').forEach((b) => { b.onclick = () => { const id = b.dataset.x; S.out.has(id) ? S.out.delete(id) : S.out.add(id); save(); renderWeek(); }; });
   $('send').hidden = kind === 'replay';
-  $('send').disabled = S.sample;
+  $('send').disabled = S.source !== 'hevy';
   $('sendNote').textContent = kind === 'replay' ? (S.week ? '' : 'What you really did is shown for lifts you trained in your first seven days back.')
-    : S.sample ? (S.ready ? 'Connect Hevy to send your own plan as routines.' : 'Sending to Hevy works once an account is connected.') : 'You will see every routine before anything is saved.';
+    : S.source === 'file' ? 'Saving to Hevy needs a connected account. An export file only lets the app read.' : S.sample ? (S.ready ? 'Connect Hevy to send your own plan as routines.' : 'Sending to Hevy works once an account is connected.') : 'You will see every routine before anything is saved.';
   drawBar(w);
 }
 
 // The picture: this week's plates, solid, inside the outline of your normal load.
 function drawBar(w) {
-  const all = w.sessions.flatMap((s) => s.exercises).filter((e) => /barbell/i.test(e.title) && e.normal.kg > 20 && !S.out.has(e.id));
+  const all = w.sessions.flatMap((s) => s.exercises).filter((e) => BARBELL.test(e.title) && e.normal.kg > 20 && !S.out.has(e.id));
   $('barFigure').hidden = !all.length; if (!all.length) return;
-  const lift = all.find((e) => /squat/i.test(e.title)) || all.reduce((a, b) => (b.normal.kg > a.normal.kg ? b : a));
+  const lift = all.find((e) => /squat|sentadilla/i.test(e.title)) || all.reduce((a, b) => (b.normal.kg > a.normal.kg ? b : a));
   const lb = $('unit').value === 'lb', k = lb ? 1 / 0.45359237 : 1, rod = lb ? 45 : 20;
   const kinds = lb ? [[45, 190, 24, '#e6334b'], [35, 164, 20, '#ffcb2e'], [25, 138, 18, '#2fae66'], [10, 98, 15, '#fff'], [5, 78, 12, '#aebcf0'], [2.5, 62, 10, '#fff']]
     : [[25, 190, 26, '#e6334b'], [20, 190, 22, '#5f86ff'], [15, 164, 20, '#ffcb2e'], [10, 138, 18, '#2fae66'], [5, 98, 15, '#fff'], [2.5, 78, 12, '#e6334b'], [1.25, 62, 10, '#aebcf0']];
@@ -223,6 +240,7 @@ async function shareCard() {
 for (const id of ['away', 'returnDate', 'reason', 'unit']) $(id).addEventListener('input', () => { if (id === 'unit') store.set('unit', $('unit').value); if (S.view) compute(); });
 $('scenario').addEventListener('change', restore);
 $('setup').addEventListener('submit', (e) => e.preventDefault());
+$('file').onchange = () => { const f = $('file').files[0]; $('file').value = ''; if (f) loadFile(f); };
 $('send').onclick = sendWeek; $('share').onclick = shareCard;
 let sized = innerWidth; addEventListener('resize', () => { if (S.view && innerWidth !== sized) { sized = innerWidth; renderHistory(); } });
 
@@ -235,9 +253,11 @@ async function boot() {
   if (!preview) try { const s = await api('session'); S.ready = s.ready; connected = s.connected; } catch {}
   if (connected) try {
     const raw = await fetchWorkouts();
-    if (normalise(raw).length) { account(true); useWorkouts(raw, false); return; }
-    account(true); notice('Hevy is connected, but there are no logged workouts yet. Here is a made-up lifter to look around with.'); useWorkouts(sampleWorkouts(), true); return;
+    if (normalise(raw).length) { account(true); useWorkouts(raw, 'hevy'); return; }
+    account(true); notice('Hevy is connected, but there are no logged workouts yet. Here is a made-up lifter to look around with.'); useWorkouts(sampleWorkouts(), 'sample'); return;
   } catch (e) { notice(`${e.message} Showing a made-up lifter for now.`); connected = e.status !== 401; }
-  account(connected); useWorkouts(sampleWorkouts(), true);
+  const kept = !connected && store.get('export');
+  if (kept?.length) useWorkouts(kept, 'file'); else useWorkouts(sampleWorkouts(), 'sample');
+  account(connected);
 }
 boot();
